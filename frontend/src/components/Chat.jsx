@@ -1,0 +1,119 @@
+import { useEffect, useRef, useState } from "react";
+import { askQuestion } from "../api.js";
+import ResultChart from "./ResultChart.jsx";
+import ResultTable from "./ResultTable.jsx";
+
+const EXAMPLES = [
+  "Which 5 customers spent the most?",
+  "Show total sales for each year",
+  "What share of tracks does each media type have?",
+];
+
+/** The list of questions and answers, with the question box below it. */
+export default function Chat() {
+  // Each message: { id, question, answer?, error? }
+  const [messages, setMessages] = useState([]);
+  const lastMessage = useRef(null);
+  const waiting = messages.some((message) => !message.answer && !message.error);
+
+  // Bring each new question into view, and again when its answer arrives.
+  useEffect(() => {
+    lastMessage.current?.scrollIntoView({ block: "start" });
+  }, [messages]);
+
+  async function ask(question) {
+    const id = crypto.randomUUID();
+    setMessages((old) => [...old, { id, question }]);
+    const result = await askQuestion(question).then(
+      (answer) => ({ answer }),
+      (error) => ({ error: error.message }),
+    );
+    setMessages((old) =>
+      old.map((message) => (message.id === id ? { ...message, ...result } : message)),
+    );
+  }
+
+  return (
+    <main className="chat">
+      <div className="messages" aria-live="polite">
+        {messages.length === 0 && (
+          <div className="welcome">
+            <h2>Ask a question about your data</h2>
+            <p className="muted">
+              Try one of these on the sample music store, or upload your own CSV file.
+            </p>
+            {EXAMPLES.map((example) => (
+              <button key={example} className="example" onClick={() => ask(example)}>
+                {example}
+              </button>
+            ))}
+          </div>
+        )}
+        {messages.map((message, index) => (
+          <article
+            key={message.id}
+            ref={index === messages.length - 1 ? lastMessage : undefined}
+          >
+            <h2 className="question">{message.question}</h2>
+            {message.answer && <Answer answer={message.answer} />}
+            {message.error && (
+              <p className="error" role="alert">
+                <strong>No answer:</strong> {message.error}
+              </p>
+            )}
+            {!message.answer && !message.error && (
+              <p className="muted">Writing and running a query…</p>
+            )}
+          </article>
+        ))}
+      </div>
+      <QuestionBox disabled={waiting} onAsk={ask} />
+    </main>
+  );
+}
+
+function Answer({ answer }) {
+  return (
+    <div className="answer">
+      <p className="summary">{answer.summary}</p>
+      <ResultChart rows={answer.rows} chartType={answer.chart_type} />
+      <ResultTable rows={answer.rows} truncated={answer.truncated} />
+      <details>
+        <summary>
+          Show SQL
+          {answer.attempts > 1 && (
+            <span className="muted"> (fixed itself, {answer.attempts} tries)</span>
+          )}
+        </summary>
+        <pre>{answer.sql}</pre>
+      </details>
+    </div>
+  );
+}
+
+function QuestionBox({ disabled, onAsk }) {
+  const [text, setText] = useState("");
+
+  function submit(event) {
+    event.preventDefault();
+    const question = text.trim();
+    if (!question || disabled) return;
+    setText("");
+    onAsk(question);
+  }
+
+  return (
+    <form className="question-box" onSubmit={submit}>
+      <input
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        placeholder="Ask a question about your data"
+        aria-label="Your question"
+        maxLength={1000}
+      />
+      <button type="submit" disabled={disabled || !text.trim()}>
+        Ask
+      </button>
+    </form>
+  );
+}

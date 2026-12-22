@@ -1,0 +1,160 @@
+"""The steps (nodes) of the text-to-SQL agent."""
+
+import re
+from typing import Literal
+
+import sqlglot
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from pydantic import BaseModel, ValidationError
+from sqlglot import exp
+from sqlglot.errors import ParseError, SqlglotError
+
+from app.agent.llm import LLMError, ask_llm
+from app.agent.prompts import (
+    CANNOT_ANSWER,
+    FIX_SQL,
+    GENERATE_SQL,
+    WRITE_ANSWER,
+    format_result,
+    format_schema,
+)
+from app.db import QueryResult, TableInfo
+
+ChartType = Literal["bar", "line", "pie", "table"]
+
+# Matches 2024, 2024-05, 2024-05-31 and 2024-05-31 00:00:00
+DATE = re.compile(r"(19|20)\d\d(-\d\d(-\d\d([ T].*)?)?)?")
+
+# Commands that change data. They are blocked even when hidden inside a SELECT,
+# for example: WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x
+FORBIDDEN_INSIDE = (exp.DML, exp.DDL, exp.Into, exp.Command)
+
+
+class UnsafeSQLError(Exception):
+    """The SQL is not a single read-only SELECT. Stop: do not retry."""
+
+
+class InvalidSQLError(Exception):
+    """The SQL has a syntax mistake. The LLM may fix it and try again."""
+
+
+class CannotAnswerError(Exception):
+    """The database does not contain the data the question needs."""
+
+
+def generate_sql(question: str, schema: list[TableInfo], llm: BaseChatModel) -> str:
+    """Ask the LLM to write a SQL query that answers the question."""
+    return _ask_for_sql(_question_messages(question, schema), llm)
+
+
+def fix_sql(
+    question: str, schema: list[TableInfo], sql: str, error: str, llm: BaseChatModel
+) -> str:
+    """Show the LLM its failed query and the error, and ask for a corrected one."""
+    messages = [
+        *_question_messages(question, schema),
+        AIMessage(sql),
+        HumanMessage(FIX_SQL.format(error=error)),
+    ]
+    return _ask_for_sql(messages, llm)
+
+
+def _question_messages(question: str, schema: list[TableInfo]) -> list[BaseMessage]:
+    """Build the messages that ask for a query."""
+    return [
+        SystemMessage(GENERATE_SQL),
+        HumanMessage(f"Schema:\n{format_schema(schema)}\n\nQuestion: {question}"),
+    ]
+
+
+def _ask_for_sql(messages: list[BaseMessage], llm: BaseChatModel) -> str:
+    """Send the messages and return only the SQL from the reply."""
+    reply = ask_llm(llm, messages)
+    if reply.startswith(CANNOT_ANSWER):
+        raise CannotAnswerError(reply.removeprefix(CANNOT_ANSWER).strip())
+    return _remove_markdown(reply)
+
+
+def _remove_markdown(reply: str) -> str:
+    """Return the SQL inside a ```sql block, or the whole reply if there is none."""
+    block = re.search(r"```(?:\w+)?\s*(.*?)```", reply, re.DOTALL)
+    return (block.group(1) if block else reply).strip()
+
+
+def validate_sql(sql: str) -> str:
+    """Return the SQL if it is one read-only SELECT, otherwise raise an error."""
+    try:
+        parsed = sqlglot.parse(sql, read="sqlite")
+    except SqlglotError as error:
+        raise InvalidSQLError(_syntax_message(error)) from error
+
+    statements = [statement for statement in parsed if statement is not None]
+    if not statements:
+        raise InvalidSQLError("The query is empty.")
+    if len(statements) > 1:
+        raise UnsafeSQLError("Only one SQL statement is allowed at a time.")
+
+    query = statements[0]
+    if not isinstance(query, exp.Query) or query.find(*FORBIDDEN_INSIDE):
+        raise UnsafeSQLError("Only SELECT queries are allowed.")
+    return sql.strip()
+
+
+def _syntax_message(error: SqlglotError) -> str:
+    """Turn a parser error into one short line."""
+    if isinstance(error, ParseError) and error.errors:
+        first = error.errors[0]
+        # Drop the parser's internal token details from the end.
+        problem = first["description"].split(" but got <Token")[0]
+        return (
+            f"SQL syntax error at line {first['line']}, "
+            f"column {first['col']}: {problem}"
+        )
+    return "SQL syntax error: the query could not be read. Check the quotes."
+
+
+class Answer(BaseModel):
+    """The final reply about a query result."""
+
+    summary: str
+    chart_type: ChartType
+
+
+def write_answer(
+    question: str, sql: str, result: QueryResult, llm: BaseChatModel
+) -> Answer:
+    """Ask the LLM for a one-line summary and the best chart type."""
+    if not result.rows:
+        return Answer(summary="No matching data was found.", chart_type="table")
+
+    prompt = f"Question: {question}\n\nSQL:\n{sql}\n\n{format_result(result)}"
+    try:
+        reply = ask_llm(llm, [SystemMessage(WRITE_ANSWER), HumanMessage(prompt)])
+        answer = Answer.model_validate_json(_remove_markdown(reply))
+    except (LLMError, ValidationError):
+        # The rows are already correct, so do not lose them over a bad summary.
+        count = len(result.rows)
+        summary = f"The query returned {count} row{'s' if count != 1 else ''}."
+        return Answer(summary=summary, chart_type="table")
+
+    if not _can_chart(result):
+        answer.chart_type = "table"
+    elif _is_over_time(result):
+        answer.chart_type = "line"  # LLMs often choose bar here
+    return answer
+
+
+def _can_chart(result: QueryResult) -> bool:
+    """A chart needs several rows, a label column and a number column."""
+    has_number = any(
+        isinstance(value, (int, float)) for row in result.rows for value in row.values()
+    )
+    return len(result.rows) > 1 and len(result.columns) > 1 and has_number
+
+
+def _is_over_time(result: QueryResult) -> bool:
+    """True if the first column holds dates or years in increasing order."""
+    first = [str(row[result.columns[0]]) for row in result.rows]
+    is_dates = all(DATE.fullmatch(value) for value in first)
+    return is_dates and all(a < b for a, b in zip(first, first[1:]))

@@ -1,0 +1,18 @@
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local databases
+backend/data/
+
+# Frontend
+node_modules/
+dist/
+
+# Personal editor settings
+.vscode/

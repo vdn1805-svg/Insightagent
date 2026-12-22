@@ -1,0 +1,419 @@
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --border: #e0e0e0;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --hover: #f1f4f8;
+  --accent: #1b64be;
+  --error: #b42324;
+  /* Chart colours: a colour-blind-safe order, so do not shuffle them. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --border: #333333;
+    --grid: #303030;
+    --axis: #474747;
+    --hover: #262a30;
+    --accent: #1b64be;
+    --error: #ff8f8f;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text-primary);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+h1,
+h2,
+p,
+ul,
+dl,
+dd,
+figure {
+  margin: 0;
+  padding: 0;
+}
+
+h1 {
+  font-size: 1.25rem;
+}
+
+h2 {
+  font-size: 1rem;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--series-1);
+  outline-offset: 2px;
+}
+
+.muted {
+  color: var(--text-secondary);
+}
+
+.small {
+  font-size: 0.875rem;
+}
+
+.error {
+  color: var(--error);
+}
+
+/* Layout: data on the left, chat on the right */
+.layout {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  height: 100dvh;
+}
+
+aside {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 20px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* Upload */
+.upload {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  border: 1px dashed var(--axis);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.upload:hover,
+.upload.dragging {
+  background: var(--hover);
+}
+
+.upload:focus-within {
+  outline: 2px solid var(--series-1);
+}
+
+.upload input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.upload + p:not(:empty) {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
+/* Tables and their summaries */
+.tables {
+  margin-top: 8px;
+  list-style: none;
+}
+
+.table-name {
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.table-name:hover {
+  background: var(--hover);
+}
+
+.table-name[aria-expanded="true"] {
+  font-weight: 600;
+}
+
+.eda,
+.tables li > p {
+  padding: 4px 8px 12px;
+  overflow-wrap: anywhere;
+}
+
+.eda dl > div {
+  margin-top: 8px;
+}
+
+.eda dt {
+  font-weight: 600;
+}
+
+.eda dt span {
+  font-weight: 400;
+}
+
+/* Chat */
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+  padding: 24px;
+}
+
+.messages > * {
+  max-width: 800px;
+  margin: 0 auto 32px;
+}
+
+.messages > article {
+  scroll-margin-top: 16px;
+}
+
+.welcome {
+  padding-top: 10vh;
+}
+
+.welcome h2 {
+  font-size: 1.5rem;
+}
+
+.welcome p {
+  margin: 4px 0 20px;
+}
+
+.example {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: left;
+}
+
+.example:hover {
+  background: var(--hover);
+}
+
+.question {
+  margin-bottom: 12px;
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.answer .small {
+  margin-top: -8px;
+}
+
+.question-box {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  max-width: 848px;
+  margin: 0 auto;
+  padding: 12px 24px 24px;
+}
+
+.question-box input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--axis);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.question-box button {
+  padding: 10px 20px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.question-box button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Result table */
+.table-scroll {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+th,
+td {
+  padding: 8px 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  box-shadow: inset 0 -1px var(--axis);
+}
+
+td {
+  border-top: 1px solid var(--grid);
+}
+
+.number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* SQL */
+summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+pre {
+  margin: 8px 0 0;
+  padding: 12px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--page);
+  font-size: 0.8125rem;
+}
+
+/* Charts */
+figcaption {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+figcaption span {
+  font-weight: 400;
+}
+
+.tooltip {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 0.875rem;
+}
+
+.pie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 24px;
+}
+
+.legend {
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.swatch {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 2px;
+}
+
+/* Phones: data on top, chat below */
+@media (max-width: 760px) {
+  .layout {
+    display: block;
+    height: auto;
+  }
+
+  aside {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tables {
+    max-height: 220px;
+    overflow-y: auto;
+  }
+
+  .messages {
+    padding: 20px 16px;
+  }
+
+  .welcome {
+    padding-top: 0;
+  }
+
+  .question-box {
+    position: sticky;
+    bottom: 0;
+    padding: 12px 16px;
+    background: var(--page);
+  }
+}
