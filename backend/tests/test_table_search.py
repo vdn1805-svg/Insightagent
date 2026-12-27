@@ -7,7 +7,12 @@ import pytest
 from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
 from sqlalchemy import Engine
 
-from app.agent.table_search import TableIndex, describe, index_folder
+from app.agent.table_search import (
+    TableIndex,
+    add_linked_tables,
+    describe,
+    index_folder,
+)
 from app.db import TableInfo, get_readonly_engine
 from app.upload import load_csv
 from samples.make_big_company import make_database
@@ -103,6 +108,27 @@ def test_holds_no_values_from_the_rows(database: Path, engine: Engine) -> None:
     embed = FakeEmbed()
     TableIndex(index_folder(database), embed).update(engine)
     assert "asha" not in " ".join(embed.texts)
+
+
+def make_table(name: str, *targets: str) -> TableInfo:
+    links = [f"{target}_id -> {target}.id" for target in targets]
+    return TableInfo(name, {"id": "INTEGER"}, links, sample_rows=[])
+
+
+def test_adds_the_tables_a_join_needs() -> None:
+    tables = [
+        make_table("returns", "lines"),
+        make_table("lines", "products"),
+        make_table("products", "brands"),
+        make_table("brands"),
+        make_table("staff", "staff"),  # each person's manager is also in staff
+        make_table("rooms"),
+    ]
+    # Two steps along the links: brands is three steps away.
+    assert add_linked_tables(["returns"], tables) == ["returns", "lines", "products"]
+    assert add_linked_tables(["staff", "rooms"], tables) == ["staff", "rooms"]
+    # The index can still know a table that was deleted a moment ago.
+    assert add_linked_tables(["deleted", "rooms"], tables) == ["rooms"]
 
 
 @needs_model

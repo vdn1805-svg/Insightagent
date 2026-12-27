@@ -23,6 +23,10 @@ from app.agent.words import to_words
 
 Embed = Callable[[list[str]], list]
 
+# Chosen with the practice questions in evals/questions.py.
+TABLES_TO_FIND = 5
+LINK_STEPS = 2  # returns -> order lines -> products
+
 
 class TableIndex:
     """A searchable list of all tables in one database."""
@@ -62,7 +66,7 @@ class TableIndex:
                 self._tables.delete(ids=removed)
         return changed + removed
 
-    def search(self, question: str, count: int = 5) -> list[tuple[str, float]]:
+    def search(self, question: str, count: int = TABLES_TO_FIND) -> list[tuple[str, float]]:
         """Return the closest tables, best first, with a score (1 = same meaning)."""
         available = self._tables.count()
         if not available:
@@ -83,6 +87,24 @@ def describe(table: db.TableInfo) -> str:
     # with that column look like the customer table.
     columns = [name for name in columns if name.split()[-1:] != ["id"]]
     return f"{to_words(table.name)}: {', '.join(columns)}"
+
+
+def add_linked_tables(names: list[str], tables: list[db.TableInfo]) -> list[str]:
+    """Add the tables that the found ones link to, because a JOIN needs them."""
+    links = {table.name: _linked_tables(table) for table in tables}
+    result = [name for name in names if name in links]
+    newest = result
+    for _ in range(LINK_STEPS):
+        linked = [target for name in newest for target in links[name]]
+        # dict.fromkeys removes duplicates and keeps the order.
+        newest = [n for n in dict.fromkeys(linked) if n in links and n not in result]
+        result = result + newest
+    return result
+
+
+def _linked_tables(table: db.TableInfo) -> list[str]:
+    """Turn "CustomerId -> Customer.CustomerId" into "Customer"."""
+    return [link.split(" -> ")[1].split(".")[0] for link in table.foreign_keys]
 
 
 def index_folder(database: Path) -> Path:
