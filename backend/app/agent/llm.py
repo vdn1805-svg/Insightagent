@@ -1,5 +1,7 @@
 """Connects to the LLM chosen in .env."""
 
+import math
+
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -55,5 +57,15 @@ def _friendly_message(error: Exception) -> str:
     if status == 404:
         return "The LLM model was not found. Check LLM_MODEL in .env."
     if status in (413, 429):
-        return "The LLM usage limit was reached. Wait a minute and try again."
+        return f"The LLM usage limit was reached. Try again {_waiting_time(error)}."
     return f"The LLM request failed ({type(error).__name__})."
+
+
+def _waiting_time(error: Exception) -> str:
+    """Read from the reply how long to wait. Free plans also have daily limits."""
+    headers = getattr(getattr(error, "response", None), "headers", {})
+    try:
+        minutes = math.ceil(float(headers["retry-after"]) / 60)
+    except (KeyError, TypeError, ValueError):
+        return "later"
+    return "in a minute" if minutes <= 1 else f"in about {minutes} minutes"

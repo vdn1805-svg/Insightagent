@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { askQuestion } from "../api.js";
+import ForecastResult from "./ForecastResult.jsx";
 import ResultChart from "./ResultChart.jsx";
 import ResultTable from "./ResultTable.jsx";
 
@@ -7,6 +8,8 @@ const EXAMPLES = [
   "Which 5 customers spent the most?",
   "Show total sales for each year",
   "What share of tracks does each media type have?",
+  "Predict next month's sales",
+  "Find unusual invoices",
 ];
 
 /** The list of questions and answers, with the question box below it. */
@@ -62,7 +65,7 @@ export default function Chat() {
               </p>
             )}
             {!message.answer && !message.error && (
-              <p className="muted">Writing and running a query…</p>
+              <p className="muted">Working on it… A forecast can take up to half a minute.</p>
             )}
           </article>
         ))}
@@ -76,8 +79,19 @@ function Answer({ answer }) {
   return (
     <div className="answer">
       <p className="summary">{answer.summary}</p>
-      <ResultChart rows={answer.rows} chartType={answer.chart_type} />
+      {answer.forecast ? (
+        <ForecastResult rows={answer.rows} forecast={answer.forecast} />
+      ) : (
+        <ResultChart rows={answer.rows} chartType={answer.chart_type} />
+      )}
       <ResultTable rows={answer.rows} truncated={answer.truncated} />
+      {answer.notes.length > 0 && (
+        <ul className="notes muted small" aria-label="Notes">
+          {answer.notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
       <details>
         <summary>
           Show SQL

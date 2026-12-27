@@ -21,6 +21,24 @@ export function formatValue(value, column = "") {
   return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
 
+/** 351737.01 becomes "351,737". Small numbers keep one decimal. */
+export function formatWhole(value) {
+  const digits = Math.abs(value) < 100 ? 1 : 0;
+  return value.toLocaleString("en-US", { maximumFractionDigits: digits });
+}
+
+/** 351737 becomes "351.7K", for the short labels on an axis. */
+export const compact = (value) =>
+  value.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+/** "2026-12" becomes "Dec 2026", and "2026-12-01" becomes "1 Dec 2026". */
+export function formatPeriod(period) {
+  const [year, month, day] = period.split("-").map(Number);
+  return `${day ? `${day} ` : ""}${MONTHS[month - 1]} ${year}`;
+}
+
 /** True if every value in the column is a number (empty values are ignored). */
 export function isNumberColumn(rows, column) {
   const values = rows.map((row) => row[column]).filter((value) => value !== null);
