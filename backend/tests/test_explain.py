@@ -6,6 +6,7 @@ import pytest
 
 from app.ml.explain import Explanation, explain
 from app.ml.forecast import make_forecast
+from app.ml.text import short_number
 from app.ml.timeseries import TimeSeries, load_sample
 from app.ml.xgboost_model import XGBoostForecast, predict, train
 
@@ -41,7 +42,7 @@ def test_reasons_are_sorted_by_size() -> None:
     assert sizes == sorted(sizes, reverse=True)
     assert {reason.name for reason in result.reasons} == {
         "Day of the week",
-        "Recent sales",
+        "Recent values",
         "Time of year",
     }
 
@@ -49,7 +50,7 @@ def test_reasons_are_sorted_by_size() -> None:
 @pytest.mark.parametrize(("slope", "word"), [(2, "rising"), (-2, "falling")])
 def test_describes_the_trend(slope: int, word: str) -> None:
     result, _ = explain_series(1000 + slope * np.arange(100))
-    assert result.trend_text.startswith(f"Sales are {word} by about 2 per day")
+    assert result.trend_text.startswith(f"The trend is {word} by about 2 per day")
 
 
 def test_only_an_xgboost_forecast_gets_shap_reasons() -> None:
@@ -62,3 +63,23 @@ def test_only_an_xgboost_forecast_gets_shap_reasons() -> None:
     weeks = make_forecast(load_sample("week"))
     assert weeks.model == "Baseline"
     assert weeks.explanation is None
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (351_737.01, "351,737"),
+        (100, "100"),
+        (37.62, "37.6"),
+        (2.0, "2"),
+        (0.0519, "0.052"),
+        (0, "0"),
+    ],
+)
+def test_small_numbers_keep_their_decimals(value: float, text: str) -> None:
+    assert short_number(value) == text
+
+
+def test_shows_the_sign_of_an_effect() -> None:
+    assert short_number(302.4, sign=True) == "+302"
+    assert short_number(-0.5, sign=True) == "-0.5"

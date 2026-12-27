@@ -4,12 +4,14 @@ No LLM is used here. The numbers and the summaries come from code.
 """
 
 import math
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pandas as pd
 
 from app.db import QueryResult
 from app.ml.anomalies import AnomalyResult
+from app.ml.text import short_number
 from app.ml.timeseries import BadRowsError, Frequency, TimeSeries, prepare_series
 
 if TYPE_CHECKING:
@@ -21,6 +23,38 @@ MAX_ML_ROWS = 100_000
 # Forecasts further ahead than this are mostly guessing.
 MAX_PERIODS: dict[Frequency, int] = {"day": 90, "week": 26, "month": 12}
 DAYS: dict[Frequency, int] = {"day": 1, "week": 7, "month": 30}
+
+# How much of the past to show before the forecast in the chart.
+HISTORY_SHOWN: dict[Frequency, int] = {"day": 90, "week": 52, "month": 36}
+
+
+@dataclass
+class HistoryPoint:
+    """The real total of one past period."""
+
+    period: str
+    value: float
+
+
+@dataclass
+class ModelScore:
+    """How well one model did in the tests on past data."""
+
+    model: str
+    mae: float
+    error_percent: float
+    chosen: bool
+
+
+@dataclass
+class ForecastDetails:
+    """What the web page needs to draw and explain a forecast."""
+
+    measure: str
+    frequency: Frequency
+    history: list[HistoryPoint]
+    scores: list[ModelScore]  # the best first
+    reasons: list[str]  # empty unless XGBoost made the forecast
 
 
 def read_series(data: QueryResult, frequency: Frequency) -> TimeSeries:
@@ -62,10 +96,9 @@ def choose_horizon(
 
 def forecast_rows(forecast: "Forecast", frequency: Frequency) -> QueryResult:
     """Return the forecast as table rows. The chart draws the last column."""
-    style = "%Y-%m" if frequency == "month" else "%Y-%m-%d"
     rows = [
         {
-            frequency: start.strftime(style),
+            frequency: _period_code(start, frequency),
             "likely_low": round(float(row.low), 2),
             "likely_high": round(float(row.high), 2),
             "predicted": round(float(row.predicted), 2),
@@ -75,6 +108,28 @@ def forecast_rows(forecast: "Forecast", frequency: Frequency) -> QueryResult:
     return QueryResult(list(rows[0]), rows, truncated=False)
 
 
+def forecast_details(
+    forecast: "Forecast", series: TimeSeries, measure: str
+) -> ForecastDetails:
+    """Collect the recent past, the model scores and the reasons."""
+    recent = series.values.tail(HISTORY_SHOWN[series.frequency])
+    scores = [
+        ModelScore(name, score.mae, score.error_percent, name == forecast.model)
+        for name, score in forecast.scores.items()
+    ]
+    why = forecast.explanation
+    return ForecastDetails(
+        measure=measure,
+        frequency=series.frequency,
+        history=[
+            HistoryPoint(_period_code(start, series.frequency), round(float(value), 2))
+            for start, value in recent.items()
+        ],
+        scores=sorted(scores, key=lambda score: score.mae),
+        reasons=[why.trend_text, *(r.text for r in why.reasons)] if why else [],
+    )
+
+
 def describe_forecast(forecast: "Forecast", frequency: Frequency, measure: str) -> str:
     """Summarize a forecast in two sentences."""
     values = forecast.values
@@ -82,14 +137,18 @@ def describe_forecast(forecast: "Forecast", frequency: Frequency, measure: str) 
     name = measure.replace("_", " ")
     first, last = (_period_name(date, frequency) for date in values.index[[0, -1]])
     if len(values) == 1:
+        only, low, high = (
+            short_number(values[column].iloc[0])
+            for column in ("predicted", "low", "high")
+        )
         text = (
-            f"The forecast of {name} for {first} is {predicted.iloc[0]:,.0f}, likely "
-            f"between {values['low'].iloc[0]:,.0f} and {values['high'].iloc[0]:,.0f}."
+            f"The forecast of {name} for {first} is {only}, "
+            f"likely between {low} and {high}."
         )
     else:
         text = (
             f"The forecast of {name} for {len(values)} {frequency}s, from {first} to "
-            f"{last}, is {predicted.mean():,.0f} per {frequency} on average."
+            f"{last}, is {short_number(predicted.mean())} per {frequency} on average."
         )
     error = forecast.scores[forecast.model].error_percent
     return (
@@ -99,8 +158,8 @@ def describe_forecast(forecast: "Forecast", frequency: Frequency, measure: str) 
 
 
 def anomaly_rows(found: AnomalyResult) -> QueryResult:
-    """Return the unusual rows with the reason added to each."""
-    rows = [{**item.row, "why_unusual": item.reason} for item in found.anomalies]
+    """Return the unusual rows with the reason in front, where it is easy to see."""
+    rows = [{"why_unusual": item.reason, **item.row} for item in found.anomalies]
     return QueryResult(list(rows[0]) if rows else [], rows, truncated=False)
 
 
@@ -115,6 +174,11 @@ def describe_anomalies(found: AnomalyResult) -> str:
     if found.total > len(found.anomalies):
         text += f" The {len(found.anomalies)} strangest are shown."
     return text
+
+
+def _period_code(start: pd.Timestamp, frequency: Frequency) -> str:
+    """Return 2026-12 for a month, and 2026-12-01 for a day or a week."""
+    return start.strftime("%Y-%m" if frequency == "month" else "%Y-%m-%d")
 
 
 def _period_name(start: pd.Timestamp, frequency: Frequency) -> str:

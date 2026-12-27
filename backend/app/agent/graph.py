@@ -39,6 +39,7 @@ class AgentState(TypedDict, total=False):
     # Only for forecasts
     series: TimeSeries
     forecast: Any  # an app.ml.forecast.Forecast, which is slow to import
+    details: predict.ForecastDetails
 
     # Only for unusual rows
     anomalies: AnomalyResult
@@ -106,6 +107,7 @@ def build_graph(engine: Engine, llm: BaseChatModel) -> CompiledStateGraph:
         measure = state["result"].columns[1]
         return {
             "forecast": forecast,
+            "details": predict.forecast_details(forecast, series, measure),
             "result": predict.forecast_rows(forecast, series.frequency),
             "summary": predict.describe_forecast(forecast, series.frequency, measure),
             "chart_type": "line",

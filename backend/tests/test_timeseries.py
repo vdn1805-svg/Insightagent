@@ -25,7 +25,7 @@ def test_a_day_without_sales_becomes_zero() -> None:
     result = prepare_series(dates, [10] * len(dates), "day")
     assert len(result.values) == 91
     assert result.values["2024-02-10"] == 0
-    assert result.notes == ["Periods with no data, counted as 0: 1."]
+    assert result.notes == ["Days with no data, counted as 0: 1."]
 
 
 def test_groups_days_into_months_and_weeks() -> None:

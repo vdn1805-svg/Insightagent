@@ -52,3 +52,19 @@ export function prepareChart(rows, chartType) {
     total: points.length,
   };
 }
+
+/** Join the past and the forecast into one list of points for the chart. */
+export function prepareForecast(rows, { frequency, history }) {
+  const past = history.map(({ period, value }) => ({ period, actual: value }));
+  const last = past.at(-1);
+  // Start the forecast at the last real value, so the lines touch.
+  last.predicted = last.actual;
+  last.range = [last.actual, last.actual];
+  const future = rows.map((row) => ({
+    period: row[frequency],
+    predicted: row.predicted,
+    range: [row.likely_low, row.likely_high],
+    isForecast: true,
+  }));
+  return [...past, ...future];
+}

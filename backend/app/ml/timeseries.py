@@ -74,7 +74,7 @@ def prepare_series(
             "Check for wrong dates, or use longer periods."
         )
     if empty:
-        notes.append(f"Periods with no data, counted as 0: {empty}.")
+        notes.append(f"{frequency.capitalize()}s with no data, counted as 0: {empty}.")
 
     # For totals, no rows means nothing was sold, so a gap really is a 0.
     series = series.fillna(0.0)

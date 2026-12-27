@@ -5,7 +5,11 @@ export default function ResultTable({ rows, truncated }) {
   if (rows.length === 0) return null;
   const columns = Object.keys(rows[0]).map((name) => ({
     name,
-    className: isNumberColumn(rows, name) ? "number" : undefined,
+    className: isNumberColumn(rows, name)
+      ? "number"
+      : name === "why_unusual"
+        ? "reason"
+        : undefined,
   }));
   return (
     <>
