@@ -55,7 +55,10 @@ def train(series: TimeSeries) -> TrainedModel:
     ]
     features = pd.DataFrame(rows, index=series.values.index, dtype=float)
     # Small, slow-learning trees: with little data, big ones memorize the noise.
+    # "exact" splits halfway between two values. The faster default splits on a
+    # known value, so a Saturday a tiny bit below normal looked like a weekday.
     trees = XGBRegressor(
+        tree_method="exact",
         n_estimators=200,
         learning_rate=0.05,
         max_depth=3,
