@@ -62,6 +62,7 @@ def train(series: TimeSeries) -> TrainedModel:
         min_child_weight=3,
         subsample=0.8,
         random_state=0,
+        n_jobs=1,  # the data is small, so extra threads only slow it down
     )
     trees.fit(features, leftovers)
     return TrainedModel(series, trend, trees, features)
