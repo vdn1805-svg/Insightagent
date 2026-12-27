@@ -3,18 +3,16 @@
 import math
 import shutil
 import sqlite3
-import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Connection, CursorResult, Engine, create_engine, inspect
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy import CursorResult, Engine, create_engine, inspect
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import QueuePool
 
 from app.config import BACKEND_DIR
+from app.guard import QueryGuard, set_size_limits
 
 DATA_DIR = BACKEND_DIR / "data"
 CHINOOK_PATH = DATA_DIR / "chinook.sqlite"  # original, never changed
@@ -28,13 +26,7 @@ CHINOOK_TABLES = frozenset({
 
 SAMPLE_ROWS = 3
 MAX_ROWS = 500
-
-# Limits that stop a bad query before it can block the computer.
-MAX_SECONDS = 10.0
-MAX_VALUE_BYTES = 1_000_000  # one value, or one whole row
 MAX_RESULT_BYTES = 50_000_000  # all text in one result
-MAX_LIKE_PATTERN = 100  # long LIKE patterns with many % can be extremely slow
-STEPS_BETWEEN_CHECKS = 10_000  # a few thousand checks per second cost almost nothing
 
 Row = dict[str, Any]
 
@@ -82,10 +74,7 @@ def get_readonly_engine(path: Path) -> Engine:
 
     def connect() -> sqlite3.Connection:
         connection = sqlite3.connect(uri, uri=True, check_same_thread=False)
-        connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)
-        connection.setlimit(
-            sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, MAX_LIKE_PATTERN
-        )
+        set_size_limits(connection)
         return connection
 
     return create_engine("sqlite://", creator=connect, poolclass=QueuePool)
@@ -123,8 +112,12 @@ def get_schema(engine: Engine) -> list[TableInfo]:
 
 def run_query(engine: Engine, sql: str, max_rows: int = MAX_ROWS) -> QueryResult:
     """Run a query and return at most max_rows rows."""
+    guard = QueryGuard()
     try:
-        with engine.connect() as connection, _time_limit(connection):
+        with (
+            engine.connect() as connection,
+            guard.watch(connection.connection.driver_connection),
+        ):
             # exec_driver_sql sends the SQL as it is. text() would treat the
             # ":M" in a value like '%H:%M' as a missing parameter.
             result = connection.exec_driver_sql(sql)
@@ -134,36 +127,14 @@ def run_query(engine: Engine, sql: str, max_rows: int = MAX_ROWS) -> QueryResult
             # Ask for one extra row to find out if there are more.
             records = _fetch(result, max_rows + 1)
     except SQLAlchemyError as error:
-        # Keep only SQLite's own short message, such as "no such column: x".
-        raise DatabaseError(str(getattr(error, "orig", None) or error)) from error
+        # Otherwise keep SQLite's own short message, such as "no such column: x".
+        message = guard.reason or str(getattr(error, "orig", None) or error)
+        raise DatabaseError(message) from error
 
     rows = [
         dict(zip(columns, map(_json_safe, record))) for record in records[:max_rows]
     ]
     return QueryResult(columns, rows, truncated=len(records) > max_rows)
-
-
-@contextmanager
-def _time_limit(connection: Connection) -> Iterator[None]:
-    """Stop the query inside this block if it runs longer than MAX_SECONDS."""
-    sqlite = connection.connection.driver_connection
-    deadline = time.monotonic() + MAX_SECONDS
-    # SQLite calls this function regularly and stops when it returns True.
-    sqlite.set_progress_handler(
-        lambda: time.monotonic() > deadline, STEPS_BETWEEN_CHECKS
-    )
-    try:
-        yield
-    except OperationalError as error:
-        if str(error.orig) != "interrupted":
-            raise
-        raise DatabaseError(
-            f"The query was stopped because it took over {MAX_SECONDS:g} seconds. "
-            "Use a simpler query, and check that every JOIN has a condition."
-        ) from error
-    finally:
-        # The connection goes back to the pool, so remove the old deadline.
-        sqlite.set_progress_handler(None, 0)
 
 
 def _fetch(result: CursorResult, count: int) -> list[Any]:

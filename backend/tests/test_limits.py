@@ -8,7 +8,7 @@ import pytest
 from langchain_core.language_models import FakeListChatModel
 from sqlalchemy import Engine
 
-from app import db
+from app import db, guard
 from app.agent.graph import QueryFailedError, ask
 from app.agent.nodes import validate_sql
 
@@ -21,7 +21,7 @@ ENDLESS = (
 @pytest.fixture
 def engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Engine:
     """A small database, with a short time limit to keep the tests fast."""
-    monkeypatch.setattr(db, "MAX_SECONDS", 0.3)
+    monkeypatch.setattr(guard, "MAX_SECONDS", 0.3)
     path = tmp_path / "test.sqlite"
     connection = sqlite3.connect(path)
     connection.execute("CREATE TABLE sales (city TEXT, amount REAL)")
@@ -60,7 +60,7 @@ def test_the_connection_still_works_after_a_stop(engine: Engine) -> None:
 
 def test_a_huge_value_is_refused(engine: Engine) -> None:
     with pytest.raises(db.DatabaseError, match="too big"):
-        db.run_query(engine, "SELECT randomblob(500000000)")
+        db.run_query(engine, "SELECT replace(printf('%.900000c', 'x'), 'x', 'xxxx')")
 
 
 def test_a_huge_result_is_refused(
