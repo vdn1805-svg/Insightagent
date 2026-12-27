@@ -9,16 +9,18 @@ import pandas as pd
 
 from app.ml.baseline import baseline_forecast
 from app.ml.evaluate import DEFAULT_HORIZON, Forecaster, Score, evaluate
+from app.ml.explain import Explanation, explain
 from app.ml.prophet_model import prophet_forecast
 from app.ml.timeseries import CODES, TimeSeries, load_sample
-from app.ml.xgboost_model import xgboost_forecast
+from app.ml.xgboost_model import predict, train, xgboost_forecast
 
 logger = logging.getLogger(__name__)
 
 BASELINE = "Baseline"
+XGBOOST = "XGBoost"
 MODELS: dict[str, Forecaster] = {
     BASELINE: baseline_forecast,
-    "XGBoost": xgboost_forecast,
+    XGBOOST: xgboost_forecast,
     "Prophet": prophet_forecast,
 }
 
@@ -37,6 +39,7 @@ class Forecast:
     model: str
     values: pd.DataFrame  # columns: predicted, low, high
     scores: dict[str, Score]
+    explanation: Explanation | None  # only for XGBoost, the model SHAP explains
 
 
 def make_forecast(series: TimeSeries, horizon: int | None = None) -> Forecast:
@@ -46,7 +49,13 @@ def make_forecast(series: TimeSeries, horizon: int | None = None) -> Forecast:
     best = choose_model(scores)
 
     # The tests hid the newest data. The final forecast uses all of it.
-    predicted = MODELS[best](series, horizon)
+    explanation = None
+    if best == XGBOOST:
+        trained = train(series)
+        result = predict(trained, horizon)
+        predicted, explanation = result.values, explain(trained, result)
+    else:
+        predicted = MODELS[best](series, horizon)
     margin = _likely_mistake(scores[best])
     low = predicted - margin
     if series.values.min() >= 0:
@@ -54,7 +63,7 @@ def make_forecast(series: TimeSeries, horizon: int | None = None) -> Forecast:
     values = pd.DataFrame(
         {"predicted": predicted, "low": low, "high": predicted + margin}
     )
-    return Forecast(best, values, scores)
+    return Forecast(best, values, scores, explanation)
 
 
 def choose_model(scores: dict[str, Score]) -> str:
@@ -101,3 +110,7 @@ if __name__ == "__main__":
             f"  {start.date()}  {row.predicted:>9,.0f}"
             f"   likely {row.low:,.0f} to {row.high:,.0f}"
         )
+    if result.explanation:
+        print(f"\nWhy:\n{result.explanation.trend_text}")
+        for reason in result.explanation.reasons:
+            print(f"- {reason.text}")

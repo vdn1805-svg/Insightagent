@@ -28,6 +28,13 @@ def test_learns_growth_and_busy_weekends() -> None:
     assert forecast.max() > past.values.max()
 
 
+def test_learns_a_perfectly_regular_pattern() -> None:
+    index = pd.date_range("2024-01-01", periods=314)
+    everything = pd.Series(500.0 + 100 * (index.day_of_week == 5), index=index)
+    forecast = xgboost_forecast(TimeSeries(everything.iloc[:300], "day"), 14)
+    assert np.abs(forecast - everything.iloc[300:]).max() < 10
+
+
 def test_gives_the_same_answer_every_time() -> None:
     past = TimeSeries(growing_shop(100), "day")
     assert xgboost_forecast(past, 5).equals(xgboost_forecast(past, 5))
