@@ -119,6 +119,10 @@ def _reason(row: pd.Series, low: pd.Series, high: pd.Series) -> str:
     ]
     if parts:
         return " and ".join(parts)
+    if len(row) == 1:
+        # The value lies in a gap: inside the usual range, but not near other rows.
+        name, value = row.index[0], row.iloc[0]
+        return f"{_pretty(name)} is {_number(value)}, and few rows have a similar value"
     values = ", ".join(f"{_pretty(name)} {_number(v)}" for name, v in row.items())
     return f"Each value is normal, but not together: {values}"
 

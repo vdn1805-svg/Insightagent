@@ -13,13 +13,11 @@ import {
   YAxis,
 } from "recharts";
 import { prepareChart } from "../chartData.js";
-import { formatValue, prettyName } from "../format.js";
+import { compact, formatValue, prettyName } from "../format.js";
 
 const TICK = { fill: "var(--text-secondary)", fontSize: 12 };
 const MAX_LABEL = 26;
 const shorten = (text) => (text.length > MAX_LABEL ? `${text.slice(0, MAX_LABEL - 1)}…` : text);
-const compact = (value) =>
-  value.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 /** Draw the rows as a bar, line or pie chart. Shows nothing if no chart fits. */
 export default function ResultChart({ rows, chartType }) {

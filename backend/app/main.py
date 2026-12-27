@@ -14,7 +14,7 @@ from pydantic import BaseModel, StringConstraints
 from sqlalchemy import Engine
 
 from app import db
-from app.agent import graph, nodes
+from app.agent import graph, nodes, predict
 from app.agent.llm import LLMError, get_llm
 from app.config import get_settings
 from app.eda import TableSummary, summarize_table
@@ -106,12 +106,15 @@ class AskRequest(BaseModel):
 class AskResponse(BaseModel):
     """The agent's full answer."""
 
+    path: nodes.AnalysisPath
     sql: str
     rows: list[dict[str, Any]]
     truncated: bool  # True if there were more rows than the limit
     summary: str
     chart_type: nodes.ChartType
     attempts: int
+    notes: list[str]  # what the ML code changed or left out
+    forecast: predict.ForecastDetails | None  # only for forecasts
 
 
 class TableColumns(BaseModel):
@@ -157,10 +160,13 @@ def ask_question(request: AskRequest, engine: EngineDep, llm: LLMDep) -> AskResp
     """Answer a question with SQL, rows, a summary and a chart type."""
     state = graph.ask(request.question, engine, llm)
     return AskResponse(
+        path=state["route"].path,
         sql=state["sql"],
         rows=state["result"].rows,
         truncated=state["result"].truncated,
         summary=state["summary"],
         chart_type=state["chart_type"],
         attempts=state["attempts"],
+        notes=state["notes"],
+        forecast=state.get("details"),
     )

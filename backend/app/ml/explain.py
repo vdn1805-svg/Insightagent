@@ -4,7 +4,7 @@ SHAP splits each forecast into parts that add up exactly:
 
     forecast = trend + base value + effect of feature 1 + effect of feature 2 ...
 
-It explains what the model did. It does not prove what causes sales.
+It explains what the model did. It does not prove what causes the numbers.
 """
 
 import sys
@@ -13,11 +13,12 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from app.ml.text import short_number
 from app.ml.timeseries import CODES, load_sample
 from app.ml.xgboost_model import TrainedModel, XGBoostForecast, predict, train
 
 TREND = "Trend"
-RECENT_SALES = "Recent sales"
+RECENT_VALUES = "Recent values"
 # Effects can be added together, so related features become one easy reason.
 GROUPS = {"weekday": "Day of the week", "month": "Time of year"}
 
@@ -50,7 +51,7 @@ def explain(model: TrainedModel, forecast: XGBoostForecast) -> Explanation:
     effects = pd.DataFrame(
         result.values, index=forecast.features.index, columns=forecast.features.columns
     )
-    grouped = effects.T.groupby(lambda name: GROUPS.get(name, RECENT_SALES)).sum().T
+    grouped = effects.T.groupby(lambda name: GROUPS.get(name, RECENT_VALUES)).sum().T
 
     start = len(model.series.values)
     line = np.polyval(model.trend, np.arange(start, start + len(effects)))
@@ -67,9 +68,9 @@ def _describe_trend(model: TrainedModel, level: pd.Series) -> str:
     slope = model.trend[0]
     direction = "rising" if slope >= 0 else "falling"
     return (
-        f"Sales are {direction} by about {abs(slope):,.0f} per "
+        f"The trend is {direction} by about {short_number(abs(slope))} per "
         f"{model.series.frequency}, which sets a starting level of "
-        f"{level.mean():,.0f}."
+        f"{short_number(level.mean())}."
     )
 
 
@@ -84,16 +85,17 @@ def _describe(name: str, effects: pd.Series) -> Reason:
         by_name = pd.Series(dtype=float)
 
     average = float(effects.mean())
+    change = short_number(average, sign=True)
     if len(by_name) > 1:
         high, low = by_name.idxmax(), by_name.idxmin()
         text = (
-            f"{name}: {high} is highest ({by_name[high]:+,.0f}) "
-            f"and {low} is lowest ({by_name[low]:+,.0f})."
+            f"{name}: {high} is highest ({short_number(by_name[high], sign=True)}) "
+            f"and {low} is lowest ({short_number(by_name[low], sign=True)})."
         )
     elif len(by_name) == 1:
-        text = f"{name}: {by_name.index[0]} changes the forecast by {average:+,.0f}."
+        text = f"{name}: {by_name.index[0]} changes the forecast by {change}."
     else:
-        text = f"{name}: they change the forecast by {average:+,.0f} on average."
+        text = f"{name}: they change the forecast by {change} on average."
     return Reason(name, average, size, text)
 
 

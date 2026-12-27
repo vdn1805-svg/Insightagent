@@ -154,6 +154,8 @@ def test_finds_the_hidden_orders(engine: Engine) -> None:
     state = run(engine, route("anomaly"), ORDERS)
     _, hidden = make_orders()
     assert {row["order_id"] for row in state["result"].rows} == hidden
+    # The reason comes first, so it is visible without scrolling.
+    assert state["result"].columns[0] == "why_unusual"
     assert all(row["why_unusual"] for row in state["result"].rows)
     # All 8,263 rows were checked, not only the 500 that a table can show.
     assert state["summary"] == (
@@ -188,6 +190,7 @@ def test_the_api_returns_both(database: Path, monkeypatch: pytest.MonkeyPatch) -
     try:
         with TestClient(app) as client:
             forecast = post(route("forecast", "week", 2), HISTORY)
+            daily = post(route("forecast", "day"), HISTORY)
             unusual = post(route("anomaly"), ORDERS)
             too_short = post(route("forecast"), f"{HISTORY} LIMIT 40")
     finally:
@@ -195,7 +198,21 @@ def test_the_api_returns_both(database: Path, monkeypatch: pytest.MonkeyPatch) -
     assert forecast.status_code == 200
     assert forecast.json()["chart_type"] == "line"
     assert len(forecast.json()["rows"]) == 2
+    details = forecast.json()["forecast"]
+    assert (details["measure"], details["frequency"]) == ("total_sales", "week")
+    assert len(details["history"]) == 52
+    assert details["history"][-1]["period"] == "2026-11-23"
+    assert [score["chosen"] for score in details["scores"]].count(True) == 1
+    assert "Left out the incomplete week" in forecast.json()["notes"][0]
+
+    # Only XGBoost forecasts, which win for days, come with reasons.
+    [chosen] = [s for s in daily.json()["forecast"]["scores"] if s["chosen"]]
+    assert chosen["model"] == "XGBoost"
+    assert daily.json()["forecast"]["reasons"][0].startswith("The trend is rising")
+    assert details["reasons"] == []
+
     assert unusual.status_code == 200
+    assert unusual.json()["path"] == "anomaly"
     assert len(unusual.json()["rows"]) == 8
     assert too_short.status_code == 422
     assert "at least 24 full months" in too_short.json()["detail"]

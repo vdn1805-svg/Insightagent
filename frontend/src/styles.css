@@ -54,6 +54,7 @@ body {
 
 h1,
 h2,
+h3,
 p,
 ul,
 dl,
@@ -67,7 +68,8 @@ h1 {
   font-size: 1.25rem;
 }
 
-h2 {
+h2,
+h3 {
   font-size: 1rem;
 }
 
@@ -322,6 +324,12 @@ td {
   border-top: 1px solid var(--grid);
 }
 
+/* The reason why a row is unusual: long, so let it wrap */
+td.reason {
+  min-width: 260px;
+  white-space: normal;
+}
+
 .number {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -378,11 +386,72 @@ figcaption span {
   gap: 8px;
 }
 
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 8px;
+}
+
+.line-key {
+  width: 18px;
+  flex: none;
+  border-top: 2px solid;
+}
+
+.line-key.dashed {
+  border-top-style: dashed;
+}
+
 .swatch {
   width: 10px;
   height: 10px;
   flex: none;
   border-radius: 2px;
+}
+
+.swatch.range {
+  background: var(--series-2);
+  opacity: 0.3;
+}
+
+/* Forecast details */
+.answer section .small {
+  margin-top: 0;
+}
+
+.scores {
+  margin-top: 8px;
+}
+
+.scores th {
+  position: static;
+}
+
+.scores td {
+  white-space: normal;
+}
+
+.scores .chosen td {
+  background: var(--hover);
+}
+
+.scores .chosen td:first-child,
+.scores .chosen .number {
+  font-weight: 600;
+}
+
+.scores .muted {
+  font-weight: 400;
+}
+
+.reasons,
+.notes {
+  padding-left: 20px;
+}
+
+.reasons {
+  margin: 4px 0 8px;
 }
 
 /* Phones: data on top, chat below */

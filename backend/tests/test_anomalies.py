@@ -35,6 +35,14 @@ def test_explains_why_an_order_is_unusual() -> None:
     )
 
 
+def test_explains_a_lonely_value_in_a_single_column() -> None:
+    # Two groups with a big gap between them, and one row inside the gap.
+    rows = [{"total": 10.0 + i % 7} for i in range(200)]
+    rows += [{"total": 90.0 + i % 7} for i in range(200)] + [{"total": 50.0}]
+    [found] = find_anomalies(rows).anomalies
+    assert found.reason == "total is 50, and few rows have a similar value"
+
+
 def test_finds_nothing_in_ordinary_data() -> None:
     result = find_anomalies(normal_rows())
     assert (result.total, result.anomalies) == (0, [])

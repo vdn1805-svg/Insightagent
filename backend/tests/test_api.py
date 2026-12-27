@@ -53,6 +53,7 @@ def test_ask_returns_the_full_answer(client: TestClient, llm_says: SetReplies) -
     reply = ask(client)
     assert reply.status_code == 200
     assert reply.json() == {
+        "path": "sql",
         "sql": SQL,
         "rows": [
             {"city": "Delhi", "amount": 30},
@@ -63,6 +64,8 @@ def test_ask_returns_the_full_answer(client: TestClient, llm_says: SetReplies) -
         "summary": "Delhi sold the most.",
         "chart_type": "bar",
         "attempts": 1,
+        "notes": [],
+        "forecast": None,
     }
 
 
