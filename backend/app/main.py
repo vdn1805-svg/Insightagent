@@ -1,12 +1,20 @@
 """The web API: routes that the React frontend calls."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from langchain_core.language_models import BaseChatModel
@@ -16,11 +24,14 @@ from sqlalchemy import Engine
 from app import db
 from app.agent import graph, nodes, predict
 from app.agent.llm import LLMError, get_llm
+from app.agent.table_search import TableIndex, index_folder
 from app.config import get_settings
 from app.eda import TableSummary, summarize_table
 from app.ml.anomalies import AnomalyError
 from app.ml.timeseries import TimeSeriesError
 from app.upload import MAX_CSV_BYTES, UploadError, UploadResult, load_csv
+
+logger = logging.getLogger("uvicorn.error")  # shows up in the server window
 
 # The address of the React app during development.
 FRONTEND_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
@@ -87,8 +98,20 @@ def get_chat_model() -> BaseChatModel:
     return get_llm(get_settings())
 
 
+@lru_cache
+def _open_index(folder: Path) -> TableIndex:
+    """Open each index once, because loading the search model takes a moment."""
+    return TableIndex(folder)
+
+
+def get_table_index(path: Annotated[Path, Depends(get_database)]) -> TableIndex:
+    """Return the search index of the working database."""
+    return _open_index(index_folder(path))
+
+
 DatabaseDep = Annotated[Path, Depends(get_database)]
 EngineDep = Annotated[Engine, Depends(get_engine)]
+IndexDep = Annotated[TableIndex, Depends(get_table_index)]
 LLMDep = Annotated[BaseChatModel, Depends(get_chat_model)]
 
 
@@ -129,13 +152,30 @@ class TableColumns(BaseModel):
 
 
 @app.post("/upload")
-def upload_csv(file: UploadFile, database: DatabaseDep) -> UploadResult:
+def upload_csv(
+    file: UploadFile,
+    database: DatabaseDep,
+    engine: EngineDep,
+    index: IndexDep,
+    background: BackgroundTasks,
+) -> UploadResult:
     """Load a CSV file into a table."""
     # Read one byte past the limit: enough to notice that a file is too big.
     content = file.file.read(MAX_CSV_BYTES + 1)
-    return load_csv(
+    result = load_csv(
         database, file.filename or "", content, protected=db.CHINOOK_TABLES
     )
+    # This runs after the reply is sent, so the user does not wait for it.
+    background.add_task(_update_index, index, engine)
+    return result
+
+
+def _update_index(index: TableIndex, engine: Engine) -> None:
+    """Update the search index. A problem here must not break the upload."""
+    try:
+        index.update(engine)
+    except Exception:  # for example, the search model could not be downloaded
+        logger.exception("The table index could not be updated.")
 
 
 @app.get("/tables")
