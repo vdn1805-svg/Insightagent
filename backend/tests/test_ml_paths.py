@@ -13,7 +13,13 @@ from sqlalchemy import Engine
 from app import db
 from app.agent import predict
 from app.agent.graph import AgentState, QueryFailedError, ask
-from app.agent.nodes import UnsafeSQLError, choose_path
+from app.agent.nodes import (
+    InvalidSQLError,
+    UnsafeSQLError,
+    check_not_mixed,
+    choose_path,
+    tables_used,
+)
 from app.db import QueryResult, get_readonly_engine
 from app.main import app, get_chat_model, get_database
 from app.ml.anomalies import AnomalyError
@@ -74,6 +80,38 @@ def test_reads_the_chosen_path(reply: str, expected: tuple) -> None:
     assert (chosen.path, chosen.frequency, chosen.periods) == expected
 
 
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        (HISTORY, ["store_sales"]),
+        ('SELECT * FROM "my table" JOIN b ON 1 = 1', ["b", "my table"]),
+        ("WITH x AS (SELECT * FROM a) SELECT * FROM x", ["a"]),
+        ("SELECT * FROM (SELECT * FROM a) AS y", ["a"]),
+    ],
+)
+def test_knows_which_tables_were_used(sql: str, expected: list[str]) -> None:
+    assert tables_used(sql) == expected
+
+
+MIXED = "SELECT day, x FROM sales_2024 UNION ALL SELECT day, x FROM sales_2025"
+
+
+def test_unrelated_tables_are_not_mixed() -> None:
+    with pytest.raises(InvalidSQLError, match="Do not combine"):
+        check_not_mixed(MIXED, "Show unusual sales")
+    # Fine if the user asks for it, or if there is only one table.
+    check_not_mixed(MIXED, "Show unusual rows in Sales_2024 and sales_2025")
+    check_not_mixed("SELECT a FROM t UNION SELECT b FROM t", "Show unusual rows")
+    check_not_mixed(ORDERS, "Show unusual orders")
+
+
+def test_the_agent_repairs_a_mixed_query(engine: Engine) -> None:
+    mixed = f"{ORDERS} UNION ALL SELECT 1, 1, 1, amount FROM empty"
+    state = run(engine, route("anomaly"), mixed, ORDERS)
+    assert state["attempts"] == 2
+    assert state["notes"] == ["Data used: store_sales."]
+
+
 # --- Forecasts ---
 
 
@@ -106,7 +144,7 @@ def test_gives_up_if_the_dates_stay_wrong(engine: Engine) -> None:
     ("sql", "message"),
     [
         ("SELECT day, amount FROM empty", "no rows with both"),
-        (f"{HISTORY} LIMIT 40", "at least 24 full months"),
+        (f"{HISTORY} LIMIT 40", "at least 24 full months.*Data used: store_sales"),
     ],
 )
 def test_explains_when_there_is_too_little_data(
@@ -171,7 +209,7 @@ def test_says_when_nothing_is_unusual(engine: Engine) -> None:
 
 
 def test_explains_when_there_are_too_few_rows(engine: Engine) -> None:
-    with pytest.raises(AnomalyError, match="at least 50 rows"):
+    with pytest.raises(AnomalyError, match="at least 50 rows.*Data used: store_sales"):
         run(engine, route("anomaly"), f"{ORDERS} LIMIT 10")
 
 
@@ -203,7 +241,8 @@ def test_the_api_returns_both(database: Path, monkeypatch: pytest.MonkeyPatch) -
     assert len(details["history"]) == 52
     assert details["history"][-1]["period"] == "2026-11-23"
     assert [score["chosen"] for score in details["scores"]].count(True) == 1
-    assert "Left out the incomplete week" in forecast.json()["notes"][0]
+    assert forecast.json()["notes"][0] == "Data used: store_sales."
+    assert "Left out the incomplete week" in forecast.json()["notes"][1]
 
     # Only XGBoost forecasts, which win for days, come with reasons.
     [chosen] = [s for s in daily.json()["forecast"]["scores"] if s["chosen"]]
