@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 import pandas as pd
 
+SAMPLE_PATH = Path(__file__).parents[2] / "samples" / "store_sales.csv"
+
 Frequency = Literal["day", "week", "month"]
 
 # Pandas codes, from the finest to the coarsest. Weeks start on Monday.
@@ -15,6 +17,9 @@ CODES: dict[Frequency, str] = {"day": "D", "week": "W-SUN", "month": "M"}
 
 # A model needs to see patterns repeat, for example at least 2 full years of months.
 MIN_PERIODS: dict[Frequency, int] = {"day": 60, "week": 52, "month": 24}
+
+# Pandas codes for the first day of each period.
+START_CODES: dict[Frequency, str] = {"day": "D", "week": "W-MON", "month": "MS"}
 
 MAX_MISSING_SHARE = 0.1  # a period missing more than 10% of its days is incomplete
 MAX_EMPTY_SHARE = 0.5
@@ -71,6 +76,19 @@ def prepare_series(
     series = series.fillna(0.0)
     series.index = series.index.to_timestamp()
     return TimeSeries(series, frequency, notes)
+
+
+def future_dates(series: TimeSeries, periods: int) -> pd.DatetimeIndex:
+    """Return the first day of each of the next periods."""
+    last = series.values.index[-1]
+    code = START_CODES[series.frequency]
+    return pd.date_range(last, periods=periods + 1, freq=code)[1:]
+
+
+def load_sample(frequency: Frequency) -> TimeSeries:
+    """Prepare the sample sales file, for demos and tests."""
+    orders = pd.read_csv(SAMPLE_PATH)
+    return prepare_series(orders["Order Date"], orders["Amount"], frequency)
 
 
 def _parse(dates: Sequence[Any], values: Sequence[Any]) -> pd.DataFrame:
@@ -145,10 +163,8 @@ if __name__ == "__main__":
     chosen = sys.argv[1] if len(sys.argv) > 1 else "month"
     if chosen not in CODES:
         sys.exit("Usage: python -m app.ml.timeseries [day|week|month]")
-    sample = Path(__file__).parents[2] / "samples" / "store_sales.csv"
-    orders = pd.read_csv(sample)
-    result = prepare_series(orders["Order Date"], orders["Amount"], chosen)
-    print(f"{len(orders)} orders became {len(result.values)} {result.frequency}s.")
+    result = load_sample(chosen)
+    print(f"The orders became {len(result.values)} {result.frequency}s.")
     for note in result.notes:
         print(f"Note: {note}")
     print("\nThe last 6:")
