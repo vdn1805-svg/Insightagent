@@ -8,6 +8,8 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from app.agent.words import to_words
+
 # Personal data that can be recognized by its form, also inside longer text.
 PATTERNS = {
     "email": re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
@@ -74,8 +76,7 @@ class Masker:
 def _kind_of(column_names: Iterable[str]) -> str | None:
     """Return which kind of personal data the columns hold, if any."""
     for name in column_names:
-        # "BillingAddress" and "billing_address" both become "billing address".
-        words = re.sub(r"([a-z])([A-Z])", r"\1 \2", name).replace("_", " ").lower()
+        words = to_words(name)
         for kind, pattern in COLUMNS.items():
             if pattern.search(words):
                 return kind
