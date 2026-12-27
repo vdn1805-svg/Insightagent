@@ -32,6 +32,10 @@ class TimeSeriesError(Exception):
     """The data cannot be used as a time series. The message explains why."""
 
 
+class BadRowsError(TimeSeriesError):
+    """The query returned the wrong kind of values. A better query may help."""
+
+
 @dataclass
 class TimeSeries:
     """One total per period, with no gaps."""
@@ -103,11 +107,11 @@ def _parse(dates: Sequence[Any], values: Sequence[Any]) -> pd.DataFrame:
     parsed = pd.to_datetime(local, format="ISO8601", errors="coerce")
     if parsed.isna().any():
         example = text[parsed.isna()].iloc[0]
-        raise TimeSeriesError(f"'{example}' is not a date like 2024-05-31.")
+        raise BadRowsError(f"'{example}' is not a date like 2024-05-31.")
     try:
         numbers = pd.to_numeric(data["value"]).astype(float)
     except (TypeError, ValueError) as error:
-        raise TimeSeriesError("The values to predict must be numbers.") from error
+        raise BadRowsError("The values to predict must be numbers.") from error
     return pd.DataFrame({"date": parsed, "value": numbers})
 
 

@@ -11,6 +11,7 @@ from app.agent.graph import AgentState, QueryFailedError, ask
 from app.agent.nodes import CannotAnswerError, UnsafeSQLError
 from app.db import get_readonly_engine
 
+ROUTE = '{"path": "sql", "frequency": "month", "periods": null}'
 ANSWER = '{"summary": "Done.", "chart_type": "bar"}'
 SALES_SQL = "SELECT city, amount FROM sales ORDER BY amount DESC"
 
@@ -31,8 +32,9 @@ def engine(tmp_path: Path) -> Engine:
 
 
 def run(engine: Engine, *replies: str) -> AgentState:
-    """Ask a question; the fake LLM gives these replies in order."""
-    return ask("Sales by city?", engine, FakeListChatModel(responses=list(replies)))
+    """Ask a question; the fake LLM chooses SQL, then gives these replies."""
+    llm = FakeListChatModel(responses=[ROUTE, *replies])
+    return ask("Sales by city?", engine, llm)
 
 
 def test_answers_a_question(engine: Engine) -> None:
@@ -123,12 +125,12 @@ class RecordingLLM(FakeListChatModel):
 def test_sends_the_error_back_and_fixes_the_query(
     engine: Engine, bad_sql: str, error: str
 ) -> None:
-    llm = RecordingLLM(responses=[bad_sql, SALES_SQL, ANSWER], seen=[])
+    llm = RecordingLLM(responses=[ROUTE, bad_sql, SALES_SQL, ANSWER], seen=[])
     state = ask("Sales by city?", engine, llm)
     assert state["attempts"] == 2
     assert state["sql"] == SALES_SQL
     assert len(state["result"].rows) == 3
-    assert bad_sql in llm.seen[1] and error in llm.seen[1]
+    assert bad_sql in llm.seen[2] and error in llm.seen[2]
 
 
 def test_can_succeed_on_the_third_try(engine: Engine) -> None:
@@ -139,12 +141,11 @@ def test_can_succeed_on_the_third_try(engine: Engine) -> None:
 
 def test_gives_up_after_three_tries(engine: Engine) -> None:
     llm = RecordingLLM(
-        responses=["SELECT a FROM sales", "SELECT b FROM sales", "SELECT c FROM sales"],
-        seen=[],
+        responses=[ROUTE, *(f"SELECT {name} FROM sales" for name in "abc")], seen=[]
     )
     with pytest.raises(QueryFailedError, match="after 3 tries.*no such column: c"):
         ask("Sales by city?", engine, llm)
-    assert len(llm.seen) == 3
+    assert len(llm.seen) == 4  # choosing the path, then 3 queries
 
 
 def test_a_fix_is_also_checked_for_safety(engine: Engine) -> None:

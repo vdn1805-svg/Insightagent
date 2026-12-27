@@ -45,7 +45,9 @@ class Forecast:
 def make_forecast(series: TimeSeries, horizon: int | None = None) -> Forecast:
     """Score every model on the past, then forecast with the best one."""
     horizon = horizon or DEFAULT_HORIZON[series.frequency]
-    scores = _score_models(series, horizon)
+    # Testing on 1 period would be mostly luck, so test on at least the default.
+    test_horizon = max(horizon, DEFAULT_HORIZON[series.frequency])
+    scores = _score_models(series, test_horizon)
     best = choose_model(scores)
 
     # The tests hid the newest data. The final forecast uses all of it.
