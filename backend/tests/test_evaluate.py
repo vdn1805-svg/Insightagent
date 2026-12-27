@@ -63,7 +63,7 @@ def test_a_model_never_sees_the_future() -> None:
     score = evaluate(spy, series, 30)
     first_test_days = score.predictions.index[::30]
     assert len(seen) == 4
-    for last_seen, first_test in zip(seen, first_test_days):
+    for last_seen, first_test in zip(sorted(seen), first_test_days):
         assert first_test - last_seen == pd.Timedelta(days=1)
     # The newest data must be part of the test.
     assert score.predictions.index[-1] == series.values.index[-1]

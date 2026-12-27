@@ -2,6 +2,7 @@
 
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -44,13 +45,16 @@ def evaluate(forecast: Forecaster, series: TimeSeries, horizon: int) -> Score:
         round 3:  [ train                    ][ test ]
     """
     rounds = _count_rounds(series, horizon)
-    tests = []
-    for number in range(rounds, 0, -1):
+
+    def run_round(number: int) -> pd.DataFrame:
         cut = len(series.values) - number * horizon
         past = replace(series, values=series.values.iloc[:cut])
         actual = series.values.iloc[cut : cut + horizon]
-        predicted = forecast(past, horizon)
-        tests.append(pd.DataFrame({"actual": actual, "predicted": predicted}))
+        return pd.DataFrame({"actual": actual, "predicted": forecast(past, horizon)})
+
+    # The rounds do not depend on each other, so run them at the same time.
+    with ThreadPoolExecutor(rounds) as pool:
+        tests = list(pool.map(run_round, range(rounds, 0, -1)))
     return _score(pd.concat(tests), rounds)
 
 
