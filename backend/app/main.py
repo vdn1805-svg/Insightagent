@@ -18,6 +18,8 @@ from app.agent import graph, nodes
 from app.agent.llm import LLMError, get_llm
 from app.config import get_settings
 from app.eda import TableSummary, summarize_table
+from app.ml.anomalies import AnomalyError
+from app.ml.timeseries import TimeSeriesError
 from app.upload import MAX_CSV_BYTES, UploadError, UploadResult, load_csv
 
 # The address of the React app during development.
@@ -29,6 +31,8 @@ ERROR_STATUS: dict[type[Exception], int] = {
     nodes.UnsafeSQLError: 400,  # the query was blocked
     nodes.CannotAnswerError: 422,  # the data for this question does not exist
     graph.QueryFailedError: 422,  # no working query after all tries
+    TimeSeriesError: 422,  # not enough history, or no usable dates
+    AnomalyError: 422,  # too few rows, or no numbers to compare
     db.DatabaseError: 500,
     LLMError: 503,  # the LLM is not available
 }

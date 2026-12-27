@@ -13,6 +13,8 @@ from sqlglot.errors import ParseError, SqlglotError
 from app.agent.llm import LLMError, ask_llm
 from app.agent.prompts import (
     CANNOT_ANSWER,
+    CHOOSE_PATH,
+    FETCH_RULES,
     FIX_SQL,
     GENERATE_SQL,
     WRITE_ANSWER,
@@ -20,8 +22,10 @@ from app.agent.prompts import (
     format_schema,
 )
 from app.db import QueryResult, TableInfo
+from app.ml.timeseries import Frequency
 
 ChartType = Literal["bar", "line", "pie", "table"]
+AnalysisPath = Literal["sql", "forecast", "anomaly"]
 
 # Matches 2024, 2024-05, 2024-05-31 and 2024-05-31 00:00:00
 DATE = re.compile(r"(19|20)\d\d(-\d\d(-\d\d([ T].*)?)?)?")
@@ -43,27 +47,56 @@ class CannotAnswerError(Exception):
     """The database does not contain the data the question needs."""
 
 
-def generate_sql(question: str, schema: list[TableInfo], llm: BaseChatModel) -> str:
+class Route(BaseModel):
+    """How to answer a question."""
+
+    path: AnalysisPath = "sql"
+    frequency: Frequency = "month"  # only used for forecasts
+    periods: int | None = None  # None means the user did not say
+
+
+def choose_path(question: str, llm: BaseChatModel) -> Route:
+    """Ask the LLM if the question needs SQL only, a forecast or an anomaly check."""
+    messages = [SystemMessage(CHOOSE_PATH), HumanMessage(f"Question: {question}")]
+    try:
+        return Route.model_validate_json(_remove_markdown(ask_llm(llm, messages)))
+    except ValidationError:
+        return Route()  # an unclear reply: plain SQL is the safest choice
+
+
+def generate_sql(
+    question: str,
+    schema: list[TableInfo],
+    llm: BaseChatModel,
+    path: AnalysisPath = "sql",
+) -> str:
     """Ask the LLM to write a SQL query that answers the question."""
-    return _ask_for_sql(_question_messages(question, schema), llm)
+    return _ask_for_sql(_question_messages(question, schema, path), llm)
 
 
 def fix_sql(
-    question: str, schema: list[TableInfo], sql: str, error: str, llm: BaseChatModel
+    question: str,
+    schema: list[TableInfo],
+    sql: str,
+    error: str,
+    llm: BaseChatModel,
+    path: AnalysisPath = "sql",
 ) -> str:
     """Show the LLM its failed query and the error, and ask for a corrected one."""
     messages = [
-        *_question_messages(question, schema),
+        *_question_messages(question, schema, path),
         AIMessage(sql),
         HumanMessage(FIX_SQL.format(error=error)),
     ]
     return _ask_for_sql(messages, llm)
 
 
-def _question_messages(question: str, schema: list[TableInfo]) -> list[BaseMessage]:
+def _question_messages(
+    question: str, schema: list[TableInfo], path: AnalysisPath
+) -> list[BaseMessage]:
     """Build the messages that ask for a query."""
     return [
-        SystemMessage(GENERATE_SQL),
+        SystemMessage(GENERATE_SQL + FETCH_RULES[path]),
         HumanMessage(f"Schema:\n{format_schema(schema)}\n\nQuestion: {question}"),
     ]
 
