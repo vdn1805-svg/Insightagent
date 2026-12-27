@@ -26,3 +26,7 @@ scikit-learn==1.9.1
 xgboost==3.2.0
 prophet==1.6.0
 shap==0.51.0
+
+# Table search
+chromadb==1.5.9
+tokenizers==0.23.3  # chromadb 1.5.9 does not work with tokenizers 1.0
