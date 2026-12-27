@@ -1,12 +1,12 @@
 """The steps (nodes) of the text-to-SQL agent."""
 
 import re
-from typing import Literal
+from typing import Any, Literal, get_args
 
 import sqlglot
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator
 from sqlglot import exp
 from sqlglot.errors import ParseError, SqlglotError
 
@@ -53,6 +53,18 @@ class Route(BaseModel):
     path: AnalysisPath = "sql"
     frequency: Frequency = "month"  # only used for forecasts
     periods: int | None = None  # None means the user did not say
+
+    # LLMs often send null for details that do not matter. One bad detail must
+    # not throw away the path, so replace it with the default.
+    @field_validator("frequency", mode="before")
+    @classmethod
+    def _default_frequency(cls, value: Any) -> Any:
+        return value if value in get_args(Frequency) else "month"
+
+    @field_validator("periods", mode="before")
+    @classmethod
+    def _default_periods(cls, value: Any) -> Any:
+        return value if isinstance(value, int) else None
 
 
 def choose_path(question: str, llm: BaseChatModel) -> Route:

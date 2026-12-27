@@ -47,7 +47,7 @@ def engine(database: Path) -> Engine:
     return get_readonly_engine(database)
 
 
-def route(path: str, frequency: str = "month", periods: int | None = None) -> str:
+def route(path: str, frequency: str = "month", periods: object = None) -> str:
     return json.dumps({"path": path, "frequency": frequency, "periods": periods})
 
 
@@ -63,6 +63,8 @@ def run(engine: Engine, *replies: str) -> AgentState:
     [
         (route("forecast", "week", 2), ("forecast", "week", 2)),
         (f"```json\n{route('anomaly')}\n```", ("anomaly", "month", None)),
+        ('{"path": "anomaly", "frequency": null}', ("anomaly", "month", None)),
+        (route("forecast", "year", "a few"), ("forecast", "month", None)),
         ("I think this needs a forecast", ("sql", "month", None)),
         ('{"path": "magic"}', ("sql", "month", None)),
     ],
