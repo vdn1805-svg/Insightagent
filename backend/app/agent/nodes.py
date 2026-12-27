@@ -146,6 +146,30 @@ def validate_sql(sql: str) -> str:
     return sql.strip()
 
 
+def tables_used(sql: str) -> list[str]:
+    """Return the names of the tables that a checked query reads."""
+    query = sqlglot.parse_one(sql, read="sqlite")
+    # Names defined by the query itself (WITH x AS ...) are not real tables.
+    own_names = {cte.alias for cte in query.find_all(exp.CTE)}
+    return sorted({table.name for table in query.find_all(exp.Table)} - own_names)
+
+
+def check_not_mixed(sql: str, question: str) -> None:
+    """Refuse to stack unrelated tables into one data set for the ML code.
+
+    The prompt forbids this too, but LLMs do not always follow a prompt. It is
+    allowed if the user named the tables, such as sales_2024 and sales_2025.
+    """
+    if sqlglot.parse_one(sql, read="sqlite").find(exp.SetOperation) is None:
+        return
+    unnamed = [t for t in tables_used(sql) if t.lower() not in question.lower()]
+    if unnamed and len(tables_used(sql)) > 1:
+        raise InvalidSQLError(
+            "Do not combine different tables with UNION. "
+            "Use only the one table that fits best, without UNION."
+        )
+
+
 def _syntax_message(error: SqlglotError) -> str:
     """Turn a parser error into one short line."""
     if isinstance(error, ParseError) and error.errors:

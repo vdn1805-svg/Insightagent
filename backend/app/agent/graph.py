@@ -63,7 +63,10 @@ def build_graph(engine: Engine, llm: BaseChatModel) -> CompiledStateGraph:
     def validate_sql(state: AgentState) -> AgentState:
         # UnsafeSQLError is not caught here, so unsafe SQL stops the agent.
         try:
-            return {"sql": nodes.validate_sql(state["sql"]), "error": None}
+            sql = nodes.validate_sql(state["sql"])
+            if state["route"].path != "sql":
+                nodes.check_not_mixed(sql, state["question"])
+            return {"sql": sql, "error": None}
         except nodes.InvalidSQLError as error:
             return {"error": str(error)}
 
@@ -79,6 +82,8 @@ def build_graph(engine: Engine, llm: BaseChatModel) -> CompiledStateGraph:
             return found
         except (db.DatabaseError, BadRowsError) as error:
             return {"error": str(error)}
+        except TimeSeriesError as error:
+            raise TimeSeriesError(_with_tables(error, state["sql"])) from error
 
     def fix_sql(state: AgentState) -> AgentState:
         sql = nodes.fix_sql(
@@ -111,19 +116,24 @@ def build_graph(engine: Engine, llm: BaseChatModel) -> CompiledStateGraph:
             "result": predict.forecast_rows(forecast, series.frequency),
             "summary": predict.describe_forecast(forecast, series.frequency, measure),
             "chart_type": "line",
-            "notes": series.notes + notes,
+            "notes": [_data_note(state["sql"]), *series.notes, *notes],
         }
 
     def check_anomalies(state: AgentState) -> AgentState:
         data = state["result"]
-        found = find_anomalies(data.rows)
-        note = f"Only the first {len(data.rows):,} rows were checked."
+        try:
+            found = find_anomalies(data.rows)
+        except AnomalyError as error:
+            raise AnomalyError(_with_tables(error, state["sql"])) from error
+        notes = [_data_note(state["sql"])]
+        if data.truncated:
+            notes.append(f"Only the first {len(data.rows):,} rows were checked.")
         return {
             "anomalies": found,
             "result": predict.anomaly_rows(found),
             "summary": predict.describe_anomalies(found),
             "chart_type": "table",
-            "notes": [note] if data.truncated else [],
+            "notes": notes,
         }
 
     graph = StateGraph(AgentState)
@@ -163,6 +173,19 @@ def build_graph(engine: Engine, llm: BaseChatModel) -> CompiledStateGraph:
     for last_step in ("answer", "make_forecast", "check_anomalies"):
         graph.add_edge(last_step, END)
     return graph.compile()
+
+
+def _data_note(sql: str) -> str:
+    """Say which tables were used, because the user may have expected another."""
+    return f"Data used: {', '.join(nodes.tables_used(sql))}."
+
+
+def _with_tables(error: Exception, sql: str) -> str:
+    """Add the tables to an error, so the user can choose a better one."""
+    return (
+        f"{error} {_data_note(sql)} "
+        "To use another table, write its name in your question."
+    )
 
 
 def _next_step(state: AgentState) -> Literal["ok", "fix", "stop"]:

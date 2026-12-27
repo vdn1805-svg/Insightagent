@@ -38,6 +38,9 @@ Rules:
 - Join tables using the listed links.
 - If an uploaded table can answer the question, use it instead of the sample
   tables, unless the question clearly asks about the sample data.
+- If several uploaded tables fit and the question does not say which one, use only
+  the one with the most rows. Separate uploads are unrelated: never combine them
+  with UNION unless the user asks for it.
 - A person, product or place can appear in many rows, even if the 3 sample rows
   look unique. For questions like "who spent the most", GROUP BY it and use SUM.
 - Show readable values such as names, not only ids.
@@ -112,7 +115,7 @@ def _format_table(table: TableInfo) -> str:
     """Describe one table: columns, links to other tables and sample rows."""
     columns = ", ".join(f"{name} {kind}" for name, kind in table.columns.items())
     source = "sample data" if table.name in CHINOOK_TABLES else "uploaded by the user"
-    lines = [f"Table: {table.name} ({source})", f"Columns: {columns}"]
+    lines = [f"Table: {table.name} ({source}, {table.row_count:,} rows)", f"Columns: {columns}"]
     if table.foreign_keys:
         lines.append(f"Links: {', '.join(table.foreign_keys)}")
     lines.append("Sample rows:")

@@ -53,7 +53,7 @@ def test_missing_key_gives_a_clear_error() -> None:
 
 
 def test_uploaded_tables_are_marked_and_come_first() -> None:
-    orders = TableInfo("orders", {"amount": "INTEGER"}, [], [{"amount": 5}])
+    orders = TableInfo("orders", {"amount": "INTEGER"}, [], [{"amount": 5}], 8263)
     text = format_schema([ARTIST, orders])
-    assert text.startswith("Table: orders (uploaded by the user)")
-    assert "Table: Artist (sample data)" in text
+    assert text.startswith("Table: orders (uploaded by the user, 8,263 rows)")
+    assert "Table: Artist (sample data, 0 rows)" in text
