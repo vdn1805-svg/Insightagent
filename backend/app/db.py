@@ -41,6 +41,7 @@ class TableInfo:
     columns: dict[str, str]  # column name -> type
     foreign_keys: list[str]  # for example "CustomerId -> Customer.CustomerId"
     sample_rows: list[Row]
+    row_count: int = 0
 
 
 @dataclass
@@ -94,7 +95,10 @@ def get_table_info(engine: Engine, table: str) -> TableInfo:
     ]
     quoted = engine.dialect.identifier_preparer.quote_identifier(table)
     sample = run_query(engine, f"SELECT * FROM {quoted} LIMIT {SAMPLE_ROWS}")
-    return TableInfo(table, columns, foreign_keys, sample.rows)
+    count = run_query(engine, f"SELECT COUNT(*) AS total FROM {quoted}")
+    return TableInfo(
+        table, columns, foreign_keys, sample.rows, count.rows[0]["total"]
+    )
 
 
 def get_schema(engine: Engine) -> list[TableInfo]:

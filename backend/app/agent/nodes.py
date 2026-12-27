@@ -1,18 +1,20 @@
 """The steps (nodes) of the text-to-SQL agent."""
 
 import re
-from typing import Literal
+from typing import Any, Literal, get_args
 
 import sqlglot
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator
 from sqlglot import exp
 from sqlglot.errors import ParseError, SqlglotError
 
 from app.agent.llm import LLMError, ask_llm
 from app.agent.prompts import (
     CANNOT_ANSWER,
+    CHOOSE_PATH,
+    FETCH_RULES,
     FIX_SQL,
     GENERATE_SQL,
     WRITE_ANSWER,
@@ -20,8 +22,10 @@ from app.agent.prompts import (
     format_schema,
 )
 from app.db import QueryResult, TableInfo
+from app.ml.timeseries import Frequency
 
 ChartType = Literal["bar", "line", "pie", "table"]
+AnalysisPath = Literal["sql", "forecast", "anomaly"]
 
 # Matches 2024, 2024-05, 2024-05-31 and 2024-05-31 00:00:00
 DATE = re.compile(r"(19|20)\d\d(-\d\d(-\d\d([ T].*)?)?)?")
@@ -43,27 +47,68 @@ class CannotAnswerError(Exception):
     """The database does not contain the data the question needs."""
 
 
-def generate_sql(question: str, schema: list[TableInfo], llm: BaseChatModel) -> str:
+class Route(BaseModel):
+    """How to answer a question."""
+
+    path: AnalysisPath = "sql"
+    frequency: Frequency = "month"  # only used for forecasts
+    periods: int | None = None  # None means the user did not say
+
+    # LLMs often send null for details that do not matter. One bad detail must
+    # not throw away the path, so replace it with the default.
+    @field_validator("frequency", mode="before")
+    @classmethod
+    def _default_frequency(cls, value: Any) -> Any:
+        return value if value in get_args(Frequency) else "month"
+
+    @field_validator("periods", mode="before")
+    @classmethod
+    def _default_periods(cls, value: Any) -> Any:
+        return value if isinstance(value, int) else None
+
+
+def choose_path(question: str, llm: BaseChatModel) -> Route:
+    """Ask the LLM if the question needs SQL only, a forecast or an anomaly check."""
+    messages = [SystemMessage(CHOOSE_PATH), HumanMessage(f"Question: {question}")]
+    try:
+        return Route.model_validate_json(_remove_markdown(ask_llm(llm, messages)))
+    except ValidationError:
+        return Route()  # an unclear reply: plain SQL is the safest choice
+
+
+def generate_sql(
+    question: str,
+    schema: list[TableInfo],
+    llm: BaseChatModel,
+    path: AnalysisPath = "sql",
+) -> str:
     """Ask the LLM to write a SQL query that answers the question."""
-    return _ask_for_sql(_question_messages(question, schema), llm)
+    return _ask_for_sql(_question_messages(question, schema, path), llm)
 
 
 def fix_sql(
-    question: str, schema: list[TableInfo], sql: str, error: str, llm: BaseChatModel
+    question: str,
+    schema: list[TableInfo],
+    sql: str,
+    error: str,
+    llm: BaseChatModel,
+    path: AnalysisPath = "sql",
 ) -> str:
     """Show the LLM its failed query and the error, and ask for a corrected one."""
     messages = [
-        *_question_messages(question, schema),
+        *_question_messages(question, schema, path),
         AIMessage(sql),
         HumanMessage(FIX_SQL.format(error=error)),
     ]
     return _ask_for_sql(messages, llm)
 
 
-def _question_messages(question: str, schema: list[TableInfo]) -> list[BaseMessage]:
+def _question_messages(
+    question: str, schema: list[TableInfo], path: AnalysisPath
+) -> list[BaseMessage]:
     """Build the messages that ask for a query."""
     return [
-        SystemMessage(GENERATE_SQL),
+        SystemMessage(GENERATE_SQL + FETCH_RULES[path]),
         HumanMessage(f"Schema:\n{format_schema(schema)}\n\nQuestion: {question}"),
     ]
 
@@ -99,6 +144,30 @@ def validate_sql(sql: str) -> str:
     if not isinstance(query, exp.Query) or query.find(*FORBIDDEN_INSIDE):
         raise UnsafeSQLError("Only SELECT queries are allowed.")
     return sql.strip()
+
+
+def tables_used(sql: str) -> list[str]:
+    """Return the names of the tables that a checked query reads."""
+    query = sqlglot.parse_one(sql, read="sqlite")
+    # Names defined by the query itself (WITH x AS ...) are not real tables.
+    own_names = {cte.alias for cte in query.find_all(exp.CTE)}
+    return sorted({table.name for table in query.find_all(exp.Table)} - own_names)
+
+
+def check_not_mixed(sql: str, question: str) -> None:
+    """Refuse to stack unrelated tables into one data set for the ML code.
+
+    The prompt forbids this too, but LLMs do not always follow a prompt. It is
+    allowed if the user named the tables, such as sales_2024 and sales_2025.
+    """
+    if sqlglot.parse_one(sql, read="sqlite").find(exp.SetOperation) is None:
+        return
+    unnamed = [t for t in tables_used(sql) if t.lower() not in question.lower()]
+    if unnamed and len(tables_used(sql)) > 1:
+        raise InvalidSQLError(
+            "Do not combine different tables with UNION. "
+            "Use only the one table that fits best, without UNION."
+        )
 
 
 def _syntax_message(error: SqlglotError) -> str:

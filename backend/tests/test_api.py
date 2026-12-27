@@ -13,6 +13,7 @@ from app.main import app, get_chat_model, get_database
 
 CSV = b"City,Amount\nPune,10\nDelhi,30\nMumbai,20\n"
 SQL = "SELECT city, amount FROM sales ORDER BY amount DESC"
+ROUTE = '{"path": "sql"}'
 ANSWER = '{"summary": "Delhi sold the most.", "chart_type": "bar"}'
 
 SetReplies = Callable[..., None]
@@ -34,10 +35,10 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
 
 @pytest.fixture
 def llm_says() -> SetReplies:
-    """Choose what the fake LLM will reply, in order."""
+    """Choose what the fake LLM will reply, after it has chosen the SQL path."""
 
     def set_replies(*replies: str) -> None:
-        llm = FakeListChatModel(responses=list(replies))
+        llm = FakeListChatModel(responses=[ROUTE, *replies])
         app.dependency_overrides[get_chat_model] = lambda: llm
 
     return set_replies
@@ -52,6 +53,7 @@ def test_ask_returns_the_full_answer(client: TestClient, llm_says: SetReplies) -
     reply = ask(client)
     assert reply.status_code == 200
     assert reply.json() == {
+        "path": "sql",
         "sql": SQL,
         "rows": [
             {"city": "Delhi", "amount": 30},
@@ -62,6 +64,8 @@ def test_ask_returns_the_full_answer(client: TestClient, llm_says: SetReplies) -
         "summary": "Delhi sold the most.",
         "chart_type": "bar",
         "attempts": 1,
+        "notes": [],
+        "forecast": None,
     }
 
 
