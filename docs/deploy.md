@@ -5,10 +5,13 @@ address, and stops it while nobody uses it.
 
 **Read this first**
 
-- **You need a Google Cloud account with a payment method.** Cloud Run has a free
-  monthly amount, and a small demo should stay inside it. Google charges for anything
-  above it, and may charge small amounts for storing the image. Prices can change, so
-  read the [pricing page](https://cloud.google.com/run/pricing).
+- **You need a Google Cloud account with a payment method.** New customers get a free
+  trial: $300 of credit for 90 days. Google does not bill you during the trial, unless
+  you upgrade to a paid account yourself. When the trial ends without an upgrade, the app
+  stops. See [the free trial](https://docs.cloud.google.com/free/docs/free-cloud-features).
+- **After the trial, small costs are possible.** Cloud Run has a free monthly amount, but
+  the image is about 0.6 GB and only 0.5 GB of storage is free. Read the
+  [pricing page](https://cloud.google.com/run/pricing).
 - **Set a budget alert** under *Billing > Budgets & alerts*. It sends an email, but
   does not stop the costs.
 - **Every question uses your LLM plan.** Use an API key made only for this, so that you
@@ -57,6 +60,14 @@ for secret in groq-api-key access-code; do
     --member="serviceAccount:insightagent@$(gcloud config get project).iam.gserviceaccount.com" \
     --role=roles/secretmanager.secretAccessor
 done
+```
+
+Allow Google's build service to build the app, then wait about two minutes:
+
+```bash
+gcloud projects add-iam-policy-binding $(gcloud config get project) \
+  --member="serviceAccount:$(gcloud projects describe $(gcloud config get project) --format='value(projectNumber)')-compute@developer.gserviceaccount.com" \
+  --role=roles/run.builder
 ```
 
 Download the code and deploy it. The build takes several minutes.
