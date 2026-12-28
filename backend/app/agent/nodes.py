@@ -82,9 +82,10 @@ def generate_sql(
     schema: list[TableInfo],
     llm: BaseChatModel,
     path: AnalysisPath = "sql",
+    total: int | None = None,
 ) -> str:
     """Ask the LLM to write a SQL query that answers the question."""
-    return _ask_for_sql(_question_messages(question, schema, path), llm)
+    return _ask_for_sql(_question_messages(question, schema, path, total), llm)
 
 
 def fix_sql(
@@ -94,10 +95,11 @@ def fix_sql(
     error: str,
     llm: BaseChatModel,
     path: AnalysisPath = "sql",
+    total: int | None = None,
 ) -> str:
     """Show the LLM its failed query and the error, and ask for a corrected one."""
     messages = [
-        *_question_messages(question, schema, path),
+        *_question_messages(question, schema, path, total),
         AIMessage(sql),
         # An error can quote a value from the table.
         HumanMessage(FIX_SQL.format(error=Masker().hide_in_text(error))),
@@ -106,12 +108,14 @@ def fix_sql(
 
 
 def _question_messages(
-    question: str, schema: list[TableInfo], path: AnalysisPath
+    question: str, schema: list[TableInfo], path: AnalysisPath, total: int | None
 ) -> list[BaseMessage]:
     """Build the messages that ask for a query."""
     return [
         SystemMessage(GENERATE_SQL + FETCH_RULES[path]),
-        HumanMessage(f"Schema:\n{format_schema(schema)}\n\nQuestion: {question}"),
+        HumanMessage(
+            f"Schema:\n{format_schema(schema, total)}\n\nQuestion: {question}"
+        ),
     ]
 
 

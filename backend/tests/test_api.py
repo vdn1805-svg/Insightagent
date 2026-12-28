@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models import FakeListChatModel
-from sqlalchemy import Engine
 
 from app import db
 from app.agent.llm import LLMError
@@ -27,7 +26,7 @@ class FakeIndex:
         self.updates = 0
         self.broken = False
 
-    def update(self, engine: Engine) -> list[str]:
+    def update(self, tables: list[db.TableInfo]) -> list[str]:
         if self.broken:
             raise OSError("The search model could not be downloaded.")
         self.updates += 1

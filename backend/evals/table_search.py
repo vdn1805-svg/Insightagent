@@ -21,6 +21,7 @@ from app.agent.table_search import (
     TABLES_TO_FIND,
     TableIndex,
     add_linked_tables,
+    choose_tables,
     describe,
 )
 from evals.questions import FINAL, PRACTICE
@@ -88,7 +89,9 @@ def build_methods(tables: list[db.TableInfo], index: TableIndex) -> dict[str, Se
             by_keyword(q)[:TABLES_TO_FIND], tables
         ),
         "Our search": by_meaning,
-        "Our search + links": lambda q: add_linked_tables(by_meaning(q), tables),
+        "Our search + links": lambda q: [
+            table.name for table in choose_tables(q, tables, index)
+        ],
     }
 
 
@@ -100,7 +103,7 @@ def main() -> None:
         engine = db.get_readonly_engine(path)
         tables = db.get_schema(engine)
         index = TableIndex(Path(folder) / "index")
-        index.update(engine)
+        index.update(tables)
         methods = build_methods(tables, index)
         for title, questions in (("Practice", PRACTICE), ("Final", FINAL)):
             print(f"\n{title + ' questions':22}{'Solved':>9}{'Tables':>9}{'Tokens':>9}")
