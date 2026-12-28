@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from fastapi.testclient import TestClient
 from langchain_core.language_models import FakeListChatModel
 from sqlalchemy import Engine
 
@@ -32,6 +31,7 @@ from app.ml.timeseries import (
 )
 from app.upload import load_csv
 from samples.make_store_sales import make_orders
+from tests.test_accounts import register
 
 HISTORY = "SELECT order_date, SUM(amount) AS total_sales FROM store_sales GROUP BY 1"
 ORDERS = "SELECT order_id, quantity, unit_price, amount FROM store_sales"
@@ -216,8 +216,9 @@ def test_explains_when_there_are_too_few_rows(engine: Engine) -> None:
 # --- The API ---
 
 
-def test_the_api_returns_both(database: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(db, "ensure_database", lambda: database)
+def test_the_api_returns_both(database: Path, new_browser) -> None:
+    client = new_browser()
+    register(client)
     app.dependency_overrides[get_database] = lambda: database
 
     def post(*replies: str):
@@ -225,14 +226,10 @@ def test_the_api_returns_both(database: Path, monkeypatch: pytest.MonkeyPatch) -
         app.dependency_overrides[get_chat_model] = lambda: llm
         return client.post("/ask", json={"question": "?"})
 
-    try:
-        with TestClient(app) as client:
-            forecast = post(route("forecast", "week", 2), HISTORY)
-            daily = post(route("forecast", "day"), HISTORY)
-            unusual = post(route("anomaly"), ORDERS)
-            too_short = post(route("forecast"), f"{HISTORY} LIMIT 40")
-    finally:
-        app.dependency_overrides.clear()
+    forecast = post(route("forecast", "week", 2), HISTORY)
+    daily = post(route("forecast", "day"), HISTORY)
+    unusual = post(route("anomaly"), ORDERS)
+    too_short = post(route("forecast"), f"{HISTORY} LIMIT 40")
     assert forecast.status_code == 200
     assert forecast.json()["chart_type"] == "line"
     assert len(forecast.json()["rows"]) == 2
