@@ -4,7 +4,9 @@ An AI data analyst you can chat with. Upload a CSV file, ask a question in plain
 English, and get a short answer, a chart, a table and the SQL behind it. It can
 also forecast sales and find unusual orders.
 
-**Status:** Phases 1 to 3 are complete. See the [roadmap](#roadmap) for what comes next.
+[![Tests](https://github.com/vdn1805-svg/insightagent/actions/workflows/tests.yml/badge.svg)](https://github.com/vdn1805-svg/insightagent/actions/workflows/tests.yml)
+
+**Status:** Phases 1 to 3 are complete. Phase 4 is almost done, see the [roadmap](#roadmap).
 
 ## What it does
 
@@ -115,6 +117,27 @@ One of them needed the second search.
 The database and the questions were written for this project, and there are only a
 few of them, so expect lower scores on real databases with unclear names.
 
+### How good is the SQL?
+
+[Spider](https://yale-lily.github.io/spider) is a well-known test for text-to-SQL. It has
+questions about many databases, each with a correct query. An answer counts only if it
+returns the same rows as the correct query.
+
+- **Practice:** 40 questions, used to study mistakes and improve the prompt.
+- **Final:** 100 other questions about other databases, never used for improvements.
+
+| Questions | LLM | Before | After |
+|---|---|---|---|
+| Practice (40) | gpt-oss-120b | 33 of 40 | being measured |
+| Final (100) | gpt-oss-20b | being measured | being measured |
+
+The practice mistakes led to three changes. The LLM now returns only the columns that
+were asked for, keeps first and last names in separate columns, and sees all values of
+category columns, so that it does not have to guess how a status is spelled.
+
+A sample of 100 questions gives only a rough score, which can be off by about 10 points.
+Spider's rules are also strict: one extra column makes a useful answer count as wrong.
+
 ## Setup
 
 You need Python 3.11, Node.js 22.12 or newer, and a free API key from
@@ -130,7 +153,7 @@ path is longer than 260 characters.
 ```powershell
 cd backend
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 Copy-Item .env.example .env
 ```
 
@@ -192,6 +215,29 @@ Open http://localhost:5173.
 If several of your files could fit, the agent uses the one with the most rows. To
 choose another, write its name in the question.
 
+## Run it with Docker
+
+This needs only Docker and the `.env` file from the setup above. From the project folder:
+
+```powershell
+docker build -t insightagent .
+docker run --rm -p 127.0.0.1:8080:8080 --env-file backend/.env insightagent
+```
+
+Open http://localhost:8080. The image is a 640 MB download, and takes 2.5 GB on the
+disk. Files that you upload are gone when the container stops.
+
+## Put it online
+
+[docs/deploy.md](docs/deploy.md) explains it step by step for Google Cloud Run. Three
+settings in `.env.example` protect the app, and all of them are off by default:
+
+| Setting | What it does |
+|---|---|
+| `APP_PASSWORD` | Every request needs the password |
+| `MAX_QUESTIONS_PER_DAY` | Limits the questions of all visitors together |
+| `DEMO_MODE` | Every visitor gets a private copy of the sample data, and uploads stay small |
+
 ## Run the tests
 
 From the `backend` folder:
@@ -202,6 +248,7 @@ From the `backend` folder:
 
 The tests use a fake LLM and temporary databases, so they are free and need no
 API key. Without the search model, 4 of them are skipped. The frontend has no automated tests yet.
+GitHub runs the tests and builds the web page after every push.
 
 ## Measure the table search
 
@@ -219,6 +266,31 @@ You can also search the 60-table database yourself:
 .\.venv\Scripts\python.exe -m app.agent.table_search "Which vans cost the most to fix?" data\big_company.sqlite
 ```
 
+## Measure the SQL with Spider
+
+From the `backend` folder:
+
+```powershell
+.\.venv\Scripts\python.exe -m evals.spider_data             # download, 206 MB
+.\.venv\Scripts\python.exe -m evals.spider practice my-test # 40 questions
+.\.venv\Scripts\python.exe -m evals.spider practice         # show the scores again
+```
+
+Each question uses at least one LLM request. At the limit of a free plan, the program waits
+and goes on by itself. You can stop it with Ctrl+C, and the same command continues later.
+
+## Compare the forecasting models with MLflow
+
+MLflow keeps the settings and errors of each comparison, so that you can see whether a
+change helped. From the `backend` folder:
+
+```powershell
+.\.venv\Scripts\python.exe -m evals.track_models "what you changed"
+.\.venv\Scripts\python.exe -m mlflow ui --backend-store-uri sqlite:///data/mlflow.db --port 5001
+```
+
+Open http://127.0.0.1:5001 and choose the experiment `sales-forecast`.
+
 ## API
 
 Open http://127.0.0.1:8000/docs while the backend is running to try each route.
@@ -226,6 +298,7 @@ Open http://127.0.0.1:8000/docs while the backend is running to try each route.
 | Route | What it does |
 |---|---|
 | `POST /upload` | Loads a CSV file into a table |
+| `GET /info` | Says if the app is a demo, and how large a file can be |
 | `GET /tables` | Lists the tables and their columns |
 | `GET /eda/{table}` | Returns the summary of a table |
 | `POST /ask` | Takes `{"question": "..."}` and returns `path`, `sql`, `rows`, `truncated`, `summary`, `chart_type`, `attempts`, `notes`, `forecast`, `tables_used`, `tables_read` and `table_count` |
@@ -258,6 +331,7 @@ backend/
     upload.py          CSV upload
     eda.py             table summaries
     config.py          settings from .env
+    online.py          password, question limit and demo mode
     agent/graph.py     the LangGraph graph and the retry loop
     agent/nodes.py     what each step does, including the SQL safety check
     agent/prompts.py   all prompts
@@ -273,11 +347,14 @@ backend/
     ml/forecast.py     compares the models and uses the best
     ml/explain.py      SHAP reasons
     ml/anomalies.py    unusual rows
-  evals/               measures the table search
+  evals/               measures the SQL, the table search and the forecasting models
   samples/             CSV files to try, and the 60-table database
   tests/
 frontend/
   src/                 the React app
+docs/deploy.md         how to put it online
+Dockerfile             the web page and the backend in one image
+.github/workflows/     runs the tests on GitHub
 ```
 
 ## Safety and privacy
@@ -294,7 +371,9 @@ Every query passes several checks, so that one mistake is not enough to cause ha
 What goes to the LLM provider:
 
 - **Sent:** your question, table and column names, 3 sample rows from each table the
-  LLM sees, and up to 30 rows of each SQL result. Rows used for forecasts and
+  LLM sees, all values of text columns with up to 10 repeating values, such as a city
+  or a status, and up to 30 rows of each SQL result. Columns whose names say that they
+  are about people are not listed this way. Rows used for forecasts and
   unusual-row checks stay on your computer.
 - **Hidden first:** emails, phone numbers, bank cards, Aadhaar and PAN numbers, and
   columns whose names say that they hold addresses, birth dates, passwords or ID
@@ -304,7 +383,8 @@ What goes to the LLM provider:
 
 The table search runs on your computer and sends nothing.
 
-- **There is no login yet**, so run the app only on your own computer.
+- **There is no password by default**, so run the app only on your own computer, or
+  [protect it](#put-it-online). There are no separate user accounts.
 
 ## Known limits
 
@@ -334,6 +414,6 @@ The table search runs on your computer and sends nothing.
 - [x] **Phase 2:** forecasting, anomaly detection and SHAP explanations
 - [x] **Phase 3:** RAG over table schemas and more SQL safety rules
 - [ ] **Phase 4:** evaluation on the Spider benchmark, Docker, MLflow, CI and
-  deployment
+  deployment. Still open: the final Spider scores and putting it online
 
 The sample data is the [Chinook database](https://github.com/lerocha/chinook-database).
