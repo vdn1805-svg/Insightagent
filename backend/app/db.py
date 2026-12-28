@@ -3,7 +3,7 @@
 import math
 import shutil
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,9 @@ CHINOOK_TABLES = frozenset({
 })  # fmt: skip
 
 SAMPLE_ROWS = 3
+MAX_CATEGORIES = 10  # a text column with more different values is not listed
+MAX_CATEGORY_LENGTH = 30
+ROWS_PER_CATEGORY = 3  # categories repeat, but names and free text rarely do
 MAX_ROWS = 500
 MAX_RESULT_BYTES = 50_000_000  # all text in one result
 
@@ -48,6 +51,8 @@ class TableInfo:
     foreign_keys: list[str]  # for example "CustomerId -> Customer.CustomerId"
     sample_rows: list[Row]
     row_count: int = 0
+    # All values of the text columns that hold categories, such as a status
+    categories: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -104,9 +109,35 @@ def get_table_info(engine: Engine, table: str) -> TableInfo:
     quoted = engine.dialect.identifier_preparer.quote_identifier(table)
     sample = run_query(engine, f"SELECT * FROM {quoted} LIMIT {SAMPLE_ROWS}")
     count = run_query(engine, f"SELECT COUNT(*) AS total FROM {quoted}")
-    return TableInfo(
-        table, columns, foreign_keys, sample.rows, count.rows[0]["total"]
+    total = count.rows[0]["total"]
+    categories = {
+        name: values
+        for name, kind in columns.items()
+        if "CHAR" in kind.upper() or "TEXT" in kind.upper()
+        if (values := _find_categories(engine, table, name, total))
+    }
+    return TableInfo(table, columns, foreign_keys, sample.rows, total, categories)
+
+
+def _find_categories(
+    engine: Engine, table: str, column: str, row_count: int
+) -> list[str]:
+    """Return all values of a column if they are categories, or an empty list."""
+    quote = engine.dialect.identifier_preparer.quote_identifier
+    name = quote(column)
+    # The LIMIT lets SQLite stop early in columns with many values.
+    found = run_query(
+        engine,
+        f"SELECT DISTINCT {name} AS value FROM {quote(table)} "
+        f"WHERE {name} IS NOT NULL LIMIT {MAX_CATEGORIES + 1}",
     )
+    values = [str(row["value"]) for row in found.rows]
+    is_category = (
+        len(values) <= MAX_CATEGORIES
+        and len(values) * ROWS_PER_CATEGORY <= row_count
+        and all(len(value) <= MAX_CATEGORY_LENGTH for value in values)
+    )
+    return sorted(values) if is_category else []
 
 
 def get_schema(engine: Engine) -> list[TableInfo]:
