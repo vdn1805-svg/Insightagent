@@ -23,6 +23,10 @@ also forecast sales and find unusual orders.
   SQLite.
 - **Summarizes any table (EDA):** row count, column types, missing values and
   basic statistics.
+- **Keeps your work.** Create an account to save your files and questions. Earlier
+  answers open again without using the LLM.
+- **Explains itself.** Each answer has key facts, a chart, and the steps behind it. A
+  panel on the right describes every table. There is a light and a dark mode.
 - **Works with many tables.** In a large database, it searches for the tables that
   fit your question and shows the LLM only those.
 - **Never changes your data.** Only single `SELECT` queries on your own tables can
@@ -193,7 +197,8 @@ In the second, from the `frontend` folder:
 npm run dev
 ```
 
-Open http://localhost:5173.
+Open http://localhost:5173 and create an account. It is stored only on your computer. The
+first account also gets the tables that you uploaded before there were accounts.
 
 ### Try this
 
@@ -221,11 +226,12 @@ This needs only Docker and the `.env` file from the setup above. From the projec
 
 ```powershell
 docker build -t insightagent .
-docker run --rm -p 127.0.0.1:8080:8080 --env-file backend/.env insightagent
+docker run --rm -p 127.0.0.1:8080:8080 -v insightagent-data:/app/data --env-file backend/.env insightagent
 ```
 
 Open http://localhost:8080. The image is a 640 MB download, and takes 2.5 GB on the
-disk. Files that you upload are gone when the container stops.
+disk. Accounts and uploads are kept in the Docker volume `insightagent-data`. They are
+separate from the ones you create without Docker.
 
 ## Put it online
 
@@ -234,9 +240,9 @@ settings in `.env.example` protect the app, and all of them are off by default:
 
 | Setting | What it does |
 |---|---|
-| `APP_PASSWORD` | Every request needs the password |
+| `ACCESS_CODE` | People need this code to create an account |
 | `MAX_QUESTIONS_PER_DAY` | Limits the questions of all visitors together |
-| `DEMO_MODE` | Every visitor gets a private copy of the sample data, and uploads stay small |
+| `DEMO_MODE` | Keeps uploads small and allows at most 50 accounts |
 
 ## Run the tests
 
@@ -293,15 +299,19 @@ Open http://127.0.0.1:5001 and choose the experiment `sales-forecast`.
 
 ## API
 
-Open http://127.0.0.1:8000/docs while the backend is running to try each route.
+Open http://127.0.0.1:8000/docs while the backend is running to try each route. Use
+`/auth/register` or `/auth/login` first, because most routes need a login.
 
 | Route | What it does |
 |---|---|
 | `POST /upload` | Loads a CSV file into a table |
-| `GET /info` | Says if the app is a demo, and how large a file can be |
-| `GET /tables` | Lists the tables and their columns |
+| `GET /info` | Says how the app is set up and who is logged in |
+| `POST /auth/register`, `/auth/login`, `/auth/logout` | Create an account, log in and log out |
+| `GET /history` | Lists your earlier questions and uploads |
+| `GET /history/{id}`, `DELETE /history/{id}` | Opens or removes one of them |
+| `GET /tables` | Lists the tables with a description |
 | `GET /eda/{table}` | Returns the summary of a table |
-| `POST /ask` | Takes `{"question": "..."}` and returns `path`, `sql`, `rows`, `truncated`, `summary`, `chart_type`, `attempts`, `notes`, `forecast`, `tables_used`, `tables_read` and `table_count` |
+| `POST /ask` | Takes `{"question": "..."}` and returns `path`, `sql`, `rows`, `truncated`, `summary`, `chart_type`, `attempts`, `notes`, `forecast`, `tables_used`, `tables_read`, `table_count` and `history_id` |
 
 ## Use it from the terminal
 
@@ -318,7 +328,8 @@ From the `backend` folder:
 .\.venv\Scripts\python.exe demo_fix.py                                   # watch it repair a broken query
 ```
 
-The three `app.ml` commands use the sample file and need no API key.
+These commands use their own database, `data/insightagent.sqlite`, and not the one of your
+account. The three `app.ml` commands use the sample file and need no API key.
 
 ## Project structure
 
@@ -331,7 +342,10 @@ backend/
     upload.py          CSV upload
     eda.py             table summaries
     config.py          settings from .env
-    online.py          password, question limit and demo mode
+    accounts.py        register, log in, and one database for each account
+    history.py         saved questions, answers and uploads
+    describe.py        explains each table in plain English
+    online.py          access code, question limit and demo mode
     agent/graph.py     the LangGraph graph and the retry loop
     agent/nodes.py     what each step does, including the SQL safety check
     agent/prompts.py   all prompts
@@ -383,11 +397,23 @@ What goes to the LLM provider:
 
 The table search runs on your computer and sends nothing.
 
-- **There is no password by default**, so run the app only on your own computer, or
-  [protect it](#put-it-online). There are no separate user accounts.
+Accounts:
+
+- Each account has its own database file, so people cannot see each other's data.
+- Passwords are stored only as scrypt hashes, and login tokens only as SHA-256 hashes.
+- The login is kept in a cookie that scripts and other websites cannot use. It ends after
+  30 days, or when you log out.
+- After 10 wrong passwords for an email, logging in is blocked for 15 minutes.
+- Your files, questions and answers are stored unencrypted in `backend/data/accounts`.
+  Whoever can open this folder can read them.
+- By default, anyone who can reach the app can create an account. Read
+  [Put it online](#put-it-online) before you share it.
 
 ## Known limits
 
+- A forgotten password cannot be reset yet, and email addresses are not checked.
+- The history keeps the last 100 questions and 100 uploads, with up to 100 rows for each
+  answer. Removing an upload from the history does not delete its table.
 - A query can run without errors and still answer the wrong question. Open **Show
   SQL** to check important answers.
 - The table search can miss a table. If an answer uses the wrong ones, write the name
