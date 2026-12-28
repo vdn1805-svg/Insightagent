@@ -440,6 +440,6 @@ Accounts:
 - [x] **Phase 2:** forecasting, anomaly detection and SHAP explanations
 - [x] **Phase 3:** RAG over table schemas and more SQL safety rules
 - [ ] **Phase 4:** evaluation on the Spider benchmark, Docker, MLflow, CI and
-  deployment. Still open: the final Spider scores and putting it online
+  deployment. Still open: the final Spider scores and a demo video
 
 The sample data is the [Chinook database](https://github.com/lerocha/chinook-database).
