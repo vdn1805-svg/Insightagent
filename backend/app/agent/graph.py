@@ -11,6 +11,12 @@ from sqlalchemy import Engine
 from app import db
 from app.agent import nodes, predict
 from app.agent.llm import LLMError, get_llm
+from app.agent.table_search import (
+    MORE_TABLES,
+    TableIndex,
+    choose_tables,
+    index_folder,
+)
 from app.config import get_settings
 from app.ml.anomalies import AnomalyError, AnomalyResult, find_anomalies
 from app.ml.timeseries import BadRowsError, TimeSeries, TimeSeriesError
@@ -27,7 +33,10 @@ class AgentState(TypedDict, total=False):
 
     question: str
     route: nodes.Route
-    schema: list[db.TableInfo]
+    tables: list[db.TableInfo]  # all tables of the database
+    schema: list[db.TableInfo]  # the ones the LLM sees
+    missing: str | None  # what the LLM could not find in them
+    searched_again: bool
     sql: str
     attempts: int
     error: str | None  # why the last query failed, or None if it worked
@@ -45,20 +54,39 @@ class AgentState(TypedDict, total=False):
     anomalies: AnomalyResult
 
 
-def build_graph(engine: Engine, llm: BaseChatModel) -> CompiledStateGraph:
-    """Create the agent for one database and one LLM."""
+def build_graph(
+    engine: Engine, llm: BaseChatModel, index: TableIndex | None = None
+) -> CompiledStateGraph:
+    """Create the agent. Without an index, the LLM always sees all tables."""
 
     def choose_path(state: AgentState) -> AgentState:
         return {"route": nodes.choose_path(state["question"], llm), "notes": []}
 
     def get_schema(state: AgentState) -> AgentState:
-        return {"schema": db.get_schema(engine)}
+        tables = db.get_schema(engine)
+        schema = choose_tables(state["question"], tables, index)
+        return {"tables": tables, "schema": schema, "searched_again": False}
+
+    def find_more_tables(state: AgentState) -> AgentState:
+        # What the LLM misses is a good search text too.
+        text = f"{state['question']} {state.get('missing') or ''}"
+        schema = choose_tables(text, state["tables"], index, MORE_TABLES)
+        return {"schema": schema, "searched_again": True, "missing": None}
 
     def generate_sql(state: AgentState) -> AgentState:
-        sql = nodes.generate_sql(
-            state["question"], state["schema"], llm, state["route"].path
-        )
-        return {"sql": sql, "attempts": 1}
+        try:
+            sql = nodes.generate_sql(
+                state["question"],
+                state["schema"],
+                llm,
+                state["route"].path,
+                len(state["tables"]),
+            )
+        except nodes.CannotAnswerError as error:
+            if _can_search_again(state):
+                return {"missing": str(error)}
+            raise
+        return {"sql": sql, "attempts": 1, "missing": None}
 
     def validate_sql(state: AgentState) -> AgentState:
         # UnsafeSQLError is not caught here, so unsafe SQL stops the agent.
@@ -86,15 +114,18 @@ def build_graph(engine: Engine, llm: BaseChatModel) -> CompiledStateGraph:
             raise TimeSeriesError(_with_tables(error, state["sql"])) from error
 
     def fix_sql(state: AgentState) -> AgentState:
+        # The query may have failed because a table was missing.
+        more = find_more_tables(state) if _can_search_again(state) else {}
         sql = nodes.fix_sql(
             state["question"],
-            state["schema"],
+            more.get("schema", state["schema"]),
             state["sql"],
             state["error"],
             llm,
             state["route"].path,
+            len(state["tables"]),
         )
-        return {"sql": sql, "attempts": state["attempts"] + 1}
+        return {**more, "sql": sql, "attempts": state["attempts"] + 1}
 
     def answer(state: AgentState) -> AgentState:
         reply = nodes.write_answer(
@@ -140,6 +171,7 @@ def build_graph(engine: Engine, llm: BaseChatModel) -> CompiledStateGraph:
     steps = [
         choose_path,
         get_schema,
+        find_more_tables,
         generate_sql,
         validate_sql,
         execute_sql,
@@ -154,7 +186,12 @@ def build_graph(engine: Engine, llm: BaseChatModel) -> CompiledStateGraph:
     graph.add_edge(START, "choose_path")
     graph.add_edge("choose_path", "get_schema")
     graph.add_edge("get_schema", "generate_sql")
-    graph.add_edge("generate_sql", "validate_sql")
+    graph.add_conditional_edges(
+        "generate_sql",
+        lambda state: "more" if state["missing"] is not None else "ok",
+        {"ok": "validate_sql", "more": "find_more_tables"},
+    )
+    graph.add_edge("find_more_tables", "generate_sql")
     graph.add_conditional_edges(
         "validate_sql", _next_step, {"ok": "execute_sql", "fix": "fix_sql", "stop": END}
     )
@@ -173,6 +210,11 @@ def build_graph(engine: Engine, llm: BaseChatModel) -> CompiledStateGraph:
     for last_step in ("answer", "make_forecast", "check_anomalies"):
         graph.add_edge(last_step, END)
     return graph.compile()
+
+
+def _can_search_again(state: AgentState) -> bool:
+    """Only once, and only if the LLM has not seen all tables."""
+    return not state["searched_again"] and len(state["schema"]) < len(state["tables"])
 
 
 def _data_note(sql: str) -> str:
@@ -203,9 +245,14 @@ def _after_execute(
     return state["route"].path if step == "ok" else step
 
 
-def ask(question: str, engine: Engine, llm: BaseChatModel) -> AgentState:
+def ask(
+    question: str,
+    engine: Engine,
+    llm: BaseChatModel,
+    index: TableIndex | None = None,
+) -> AgentState:
     """Run the agent on one question and return everything it found."""
-    state = build_graph(engine, llm).invoke({"question": question})
+    state = build_graph(engine, llm, index).invoke({"question": question})
     if state["error"] is not None:
         raise QueryFailedError(
             f"No working query after {state['attempts']} tries. "
@@ -226,6 +273,7 @@ def print_answer(state: AgentState) -> None:
         print(f"... {len(result.rows)} rows{limit_note}")
     print(f"\nSummary: {state['summary']}\nChart:   {state['chart_type']}")
     print(f"Tries:   {state['attempts']}")
+    print(f"Tables:  the LLM saw {len(state['schema'])} of {len(state['tables'])}")
     for note in state["notes"]:
         print(f"Note:    {note}")
 
@@ -234,8 +282,9 @@ if __name__ == "__main__":
     text = " ".join(sys.argv[1:]) or "Which 5 customers spent the most?"
     print(f"Question: {text}\n")
     try:
-        database = db.get_readonly_engine(db.ensure_database())
-        print_answer(ask(text, database, get_llm(get_settings())))
+        path = db.ensure_database()
+        database, search = db.get_readonly_engine(path), TableIndex(index_folder(path))
+        print_answer(ask(text, database, get_llm(get_settings()), search))
     except (
         db.DatabaseError,
         LLMError,

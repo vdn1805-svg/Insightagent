@@ -13,7 +13,7 @@ from app.agent.table_search import (
     describe,
     index_folder,
 )
-from app.db import TableInfo, get_readonly_engine
+from app.db import TableInfo, get_readonly_engine, get_schema
 from app.upload import load_csv
 from samples.make_big_company import make_database
 
@@ -66,7 +66,7 @@ def test_describes_a_table_in_words() -> None:
 def test_finds_the_best_table_first(database: Path, engine: Engine) -> None:
     index = TableIndex(index_folder(database), FakeEmbed())
     assert index.search("sales") == []  # nothing is in the index yet
-    index.update(engine)
+    index.update(get_schema(engine))
     found = index.search("sales", count=10)
     assert [name for name, _ in found] == ["sales", "staff"]
     assert found[0][1] > found[1][1]
@@ -75,38 +75,38 @@ def test_finds_the_best_table_first(database: Path, engine: Engine) -> None:
 def test_only_embeds_what_has_changed(database: Path, engine: Engine) -> None:
     embed = FakeEmbed()
     index = TableIndex(index_folder(database), embed)
-    assert sorted(index.update(engine)) == ["sales", "staff"]
-    assert index.update(engine) == []
+    assert sorted(index.update(get_schema(engine))) == ["sales", "staff"]
+    assert index.update(get_schema(engine)) == []
     assert len(embed.texts) == 2
 
     load_csv(database, "music.csv", b"song,artist\nA,B\n")  # a new table
-    assert index.update(engine) == ["music"]
+    assert index.update(get_schema(engine)) == ["music"]
     load_csv(database, "music.csv", b"song,year\nA,2001\n")  # with other columns
-    assert index.update(engine) == ["music"]
+    assert index.update(get_schema(engine)) == ["music"]
     assert embed.texts[2:] == ["music: song, artist", "music: song, year"]
     assert index.search("music")[0][0] == "music"
 
 
 def test_forgets_deleted_tables(database: Path, engine: Engine) -> None:
     index = TableIndex(index_folder(database), FakeEmbed())
-    index.update(engine)
+    index.update(get_schema(engine))
     connection = sqlite3.connect(database)
     connection.execute("DROP TABLE staff")
     connection.close()
-    assert index.update(engine) == ["staff"]
+    assert index.update(get_schema(engine)) == ["staff"]
     assert [name for name, _ in index.search("staff")] == ["sales"]
 
 
 def test_is_saved_on_disk(database: Path, engine: Engine) -> None:
-    TableIndex(index_folder(database), FakeEmbed()).update(engine)
+    TableIndex(index_folder(database), FakeEmbed()).update(get_schema(engine))
     reopened = TableIndex(index_folder(database), FakeEmbed())
-    assert reopened.update(engine) == []
+    assert reopened.update(get_schema(engine)) == []
     assert reopened.search("sales")[0][0] == "sales"
 
 
 def test_holds_no_values_from_the_rows(database: Path, engine: Engine) -> None:
     embed = FakeEmbed()
-    TableIndex(index_folder(database), embed).update(engine)
+    TableIndex(index_folder(database), embed).update(get_schema(engine))
     assert "asha" not in " ".join(embed.texts)
 
 
@@ -136,6 +136,6 @@ def test_customer_spending_finds_the_invoice_tables(tmp_path: Path) -> None:
     path = tmp_path / "big.sqlite"
     make_database(path)
     index = TableIndex(index_folder(path))
-    index.update(get_readonly_engine(path))
+    index.update(get_schema(get_readonly_engine(path)))
     found = [name for name, _ in index.search("customer spending")]
     assert {"customer_invoices", "customer_payments"} <= set(found)

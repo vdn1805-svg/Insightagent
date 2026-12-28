@@ -7,6 +7,8 @@ Try it from the backend folder:
 python -m app.agent.table_search "customer spending" data/big_company.sqlite
 """
 
+import logging
+import re
 import sys
 from collections.abc import Callable
 from functools import cached_property
@@ -16,15 +18,18 @@ from threading import Lock
 import chromadb
 from chromadb.config import Settings
 from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
-from sqlalchemy import Engine
 
 from app import db
 from app.agent.words import to_words
+
+logger = logging.getLogger("uvicorn.error")  # shows up in the server window
 
 Embed = Callable[[list[str]], list]
 
 # Chosen with the practice questions in evals/questions.py.
 TABLES_TO_FIND = 5
+MORE_TABLES = 20  # for a second try, if the first tables were not enough
+MANY_TABLES = 20  # with fewer tables than this, the LLM simply gets all of them
 LINK_STEPS = 2  # returns -> order lines -> products
 
 
@@ -47,10 +52,10 @@ class TableIndex:
             "tables", embedding_function=None, metadata={"hnsw:space": "cosine"}
         )
 
-    def update(self, engine: Engine) -> list[str]:
+    def update(self, tables: list[db.TableInfo]) -> list[str]:
         """Make the index match the database. Return the tables that changed."""
         with self._lock:
-            wanted = {table.name: describe(table) for table in db.get_schema(engine)}
+            wanted = {table.name: describe(table) for table in tables}
             saved = self._tables.get(include=["documents"])
             known = dict(zip(saved["ids"], saved["documents"]))
 
@@ -66,8 +71,10 @@ class TableIndex:
                 self._tables.delete(ids=removed)
         return changed + removed
 
-    def search(self, question: str, count: int = TABLES_TO_FIND) -> list[tuple[str, float]]:
-        """Return the closest tables, best first, with a score (1 = same meaning)."""
+    def search(
+        self, question: str, count: int = TABLES_TO_FIND
+    ) -> list[tuple[str, float]]:
+        """Return the closest tables, best first, with a score (1 = equal)."""
         available = self._tables.count()
         if not available:
             return []
@@ -87,6 +94,38 @@ def describe(table: db.TableInfo) -> str:
     # with that column look like the customer table.
     columns = [name for name in columns if name.split()[-1:] != ["id"]]
     return f"{to_words(table.name)}: {', '.join(columns)}"
+
+
+def choose_tables(
+    question: str,
+    tables: list[db.TableInfo],
+    index: TableIndex | None,
+    count: int = TABLES_TO_FIND,
+) -> list[db.TableInfo]:
+    """Return the tables the LLM should see for this question."""
+    if index is None or len(tables) <= MANY_TABLES:
+        return tables
+    try:
+        index.update(tables)  # quick if nothing has changed
+        found = [name for name, _ in index.search(question, count)]
+    except Exception:  # for example, the search model could not be downloaded
+        logger.exception("The table search failed, so all tables are used.")
+        return tables
+    # A table that the user names must always be there.
+    names = dict.fromkeys([*_named_tables(question, tables), *found])
+    chosen = add_linked_tables(list(names), tables)
+    by_name = {table.name: table for table in tables}
+    return [by_name[name] for name in chosen]
+
+
+def _named_tables(question: str, tables: list[db.TableInfo]) -> list[str]:
+    """Return the tables whose full name is written in the question."""
+    text = to_words(question)
+    return [
+        table.name
+        for table in tables
+        if re.search(rf"\b{re.escape(to_words(table.name))}\b", text)
+    ]
 
 
 def add_linked_tables(names: list[str], tables: list[db.TableInfo]) -> list[str]:
@@ -119,6 +158,7 @@ if __name__ == "__main__":
     if not path.exists():
         sys.exit(f"The file {path} does not exist.")
     index = TableIndex(index_folder(path))
-    print(f"Updated in the index: {len(index.update(db.get_readonly_engine(path)))}")
+    changed = index.update(db.get_schema(db.get_readonly_engine(path)))
+    print(f"Updated in the index: {len(changed)}")
     for name, score in index.search(sys.argv[1]):
         print(f"{score:.3f}  {name}")

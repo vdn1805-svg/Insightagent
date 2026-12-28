@@ -173,7 +173,7 @@ def upload_csv(
 def _update_index(index: TableIndex, engine: Engine) -> None:
     """Update the search index. A problem here must not break the upload."""
     try:
-        index.update(engine)
+        index.update(db.get_schema(engine))
     except Exception:  # for example, the search model could not be downloaded
         logger.exception("The table index could not be updated.")
 
@@ -196,9 +196,11 @@ def get_eda(table: str, engine: EngineDep) -> TableSummary:
 
 
 @app.post("/ask")
-def ask_question(request: AskRequest, engine: EngineDep, llm: LLMDep) -> AskResponse:
+def ask_question(
+    request: AskRequest, engine: EngineDep, llm: LLMDep, index: IndexDep
+) -> AskResponse:
     """Answer a question with SQL, rows, a summary and a chart type."""
-    state = graph.ask(request.question, engine, llm)
+    state = graph.ask(request.question, engine, llm, index)
     return AskResponse(
         path=state["route"].path,
         sql=state["sql"],
