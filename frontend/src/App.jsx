@@ -1,87 +1,52 @@
 import { useCallback, useEffect, useState } from "react";
-import { getInfo, getTables } from "./api.js";
-import Chat from "./components/Chat.jsx";
-import PasswordForm from "./components/PasswordForm.jsx";
-import TableList from "./components/TableList.jsx";
-import UploadBox from "./components/UploadBox.jsx";
+import { getInfo, logOut } from "./api.js";
+import AuthPage from "./components/AuthPage.jsx";
+import Workspace from "./components/Workspace.jsx";
 
-/** Loads the settings first, and asks for the password if one is needed. */
+/** Shows the login page, or the app if someone is logged in. */
 export default function App() {
   const [info, setInfo] = useState(null);
+  const [user, setUser] = useState(null);
   const [error, setError] = useState(null);
 
   const load = useCallback(() => {
     setError(null);
-    getInfo().then(setInfo, setError);
+    getInfo().then(
+      (data) => {
+        setInfo(data);
+        setUser(data.user);
+      },
+      (problem) => setError(problem.message),
+    );
   }, []);
 
   useEffect(load, [load]);
 
-  if (info) return <Workspace info={info} />;
-  if (error?.status === 401) return <PasswordForm onSuccess={setInfo} />;
+  // A login ends after 30 days. Then any request can be the first to notice it.
+  useEffect(() => {
+    const showLogin = () => setUser(null);
+    window.addEventListener("login-needed", showLogin);
+    return () => window.removeEventListener("login-needed", showLogin);
+  }, []);
+
   if (error) {
     return (
-      <main className="password error" role="alert">
-        <p>{error.message}</p>
-        <button onClick={load}>Try again</button>
+      <main className="start-error" role="alert">
+        <p className="error">{error}</p>
+        <button className="primary" onClick={load}>
+          Try again
+        </button>
       </main>
     );
   }
-  return null;
-}
-
-function Workspace({ info }) {
-  const [tables, setTables] = useState([]);
-  const [openTable, setOpenTable] = useState(null);
-  const [uploads, setUploads] = useState(0);
-  const [error, setError] = useState(null);
-
-  const loadTables = useCallback(async () => {
-    try {
-      setTables(await getTables());
-      setError(null);
-    } catch (problem) {
-      setError(problem.message);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadTables();
-  }, [loadTables]);
-
-  async function handleUploaded(table) {
-    await loadTables();
-    setOpenTable(table);
-    setUploads((count) => count + 1);
-  }
-
+  if (!info) return null;
+  if (!user) return <AuthPage info={info} onLoggedIn={setUser} />;
   return (
-    <div className="layout">
-      <aside>
-        <h1>InsightAgent</h1>
-        <UploadBox onUploaded={handleUploaded} maxMegabytes={info.max_upload_mb} />
-        {info.demo && (
-          <p className="muted small">
-            This is a demo. Only you can see the files you upload here, and they are
-            deleted later. Do not upload private data.
-          </p>
-        )}
-        {error ? (
-          <div className="error small" role="alert">
-            <p>{error}</p>
-            <button onClick={loadTables}>Try again</button>
-          </div>
-        ) : (
-          // A new key after each upload makes the open summary load again.
-          <TableList
-            key={uploads}
-            tables={tables}
-            openTable={openTable}
-            onToggle={setOpenTable}
-          />
-        )}
-      </aside>
-      <Chat />
-    </div>
+    <Workspace
+      key={user.id} // another person never sees what the last one had open
+      info={info}
+      user={user}
+      onLogOut={() => logOut().then(() => setUser(null), (e) => setError(e.message))}
+    />
   );
 }
