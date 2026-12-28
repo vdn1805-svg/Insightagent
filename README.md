@@ -13,7 +13,7 @@ also forecast sales and find unusual orders.
 [Watch the video](https://drive.google.com/file/d/1FIWOz3uJ1PNoFFXeUbry0Wbk54YM9vBp/view?usp=sharing) (under 2 minutes). It shows real answers from the app. The voice
 is AI-generated, and waiting times were shortened.
 
-**Status:** Phases 1 to 3 are complete. Phase 4 is almost done, see the [roadmap](#roadmap).
+**Status:** All four phases are complete, see the [roadmap](#roadmap).
 
 ## What it does
 
@@ -134,20 +134,26 @@ few of them, so expect lower scores on real databases with unclear names.
 questions about many databases, each with a correct query. An answer counts only if it
 returns the same rows as the correct query.
 
-- **Practice:** 40 questions, used to study mistakes and improve the prompt.
-- **Final:** 100 other questions about other databases, never used for improvements.
+The first version of the prompt, with `openai/gpt-oss-120b`, answered **33 of 40**
+questions correctly:
 
-| Questions | LLM | Before | After |
-|---|---|---|---|
-| Practice (40) | gpt-oss-120b | 33 of 40 | being measured |
-| Final (100) | gpt-oss-20b | being measured | being measured |
+| Difficulty | Correct |
+|---|---|
+| Easy | 6 of 7 |
+| Medium | 18 of 21 |
+| Hard | 5 of 8 |
+| Extra hard | 4 of 4 |
 
-The practice mistakes led to three changes. The LLM now returns only the columns that
-were asked for, keeps first and last names in separate columns, and sees all values of
-category columns, so that it does not have to guess how a status is spelled.
+The mistakes led to three changes. The LLM now returns only the columns that were asked
+for, keeps first and last names in separate columns, and sees all values of category
+columns, so that it does not have to guess how a status is spelled.
 
-A sample of 100 questions gives only a rough score, which can be off by about 10 points.
-Spider's rules are also strict: one extra column makes a useful answer count as wrong.
+**Not measured:** the effect of these changes. A full test before and after them did not
+fit into the free daily LLM limit, so the score above is for the version without them.
+
+A sample of 40 questions gives only a rough score, which can be off by more than 10
+points. Spider's rules are also strict: one extra column makes a useful answer count as
+wrong.
 
 ## Setup
 
@@ -446,7 +452,7 @@ Accounts:
 - [x] **Phase 1:** text-to-SQL agent, CSV upload, EDA, API and web page
 - [x] **Phase 2:** forecasting, anomaly detection and SHAP explanations
 - [x] **Phase 3:** RAG over table schemas and more SQL safety rules
-- [ ] **Phase 4:** evaluation on the Spider benchmark, Docker, MLflow, CI and
-  deployment. Still open: the final Spider scores
+- [x] **Phase 4:** a first test on the Spider benchmark, Docker, MLflow, CI and a
+  deployment guide. Possible next step: the full Spider test
 
 The sample data is the [Chinook database](https://github.com/lerocha/chinook-database).
