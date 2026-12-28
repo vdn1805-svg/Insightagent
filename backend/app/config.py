@@ -8,7 +8,7 @@ from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-MIN_PASSWORD_LENGTH = 12
+MIN_CODE_LENGTH = 12
 
 
 class Settings(BaseSettings):
@@ -26,15 +26,15 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr = SecretStr("")
 
     # Only for putting the app online, see app/online.py
-    app_password: SecretStr = SecretStr("")  # empty means no password
+    access_code: SecretStr = SecretStr("")  # empty means anyone can register
     max_questions_per_day: int = Field(default=0, ge=0)  # 0 means no limit
     demo_mode: bool = False
 
-    @field_validator("app_password")
+    @field_validator("access_code")
     @classmethod
     def _long_enough(cls, value: SecretStr) -> SecretStr:
-        if 0 < len(value.get_secret_value()) < MIN_PASSWORD_LENGTH:
-            raise ValueError(f"Use at least {MIN_PASSWORD_LENGTH} characters.")
+        if 0 < len(value.get_secret_value()) < MIN_CODE_LENGTH:
+            raise ValueError(f"Use at least {MIN_CODE_LENGTH} characters.")
         return value
 
     def active_api_key(self) -> SecretStr:
