@@ -6,6 +6,13 @@ also forecast sales and find unusual orders.
 
 [![Tests](https://github.com/vdn1805-svg/insightagent/actions/workflows/tests.yml/badge.svg)](https://github.com/vdn1805-svg/insightagent/actions/workflows/tests.yml)
 
+## Watch the walkthrough
+
+[![InsightAgent answering a question, click to watch the video](docs/walkthrough.jpg)](https://drive.google.com/file/d/1FIWOz3uJ1PNoFFXeUbry0Wbk54YM9vBp/view?usp=sharing)
+
+[Watch the video](https://drive.google.com/file/d/1FIWOz3uJ1PNoFFXeUbry0Wbk54YM9vBp/view?usp=sharing) (under 2 minutes). It shows real answers from the app. The voice
+is AI-generated, and waiting times were shortened.
+
 **Status:** Phases 1 to 3 are complete. Phase 4 is almost done, see the [roadmap](#roadmap).
 
 ## What it does
@@ -440,6 +447,6 @@ Accounts:
 - [x] **Phase 2:** forecasting, anomaly detection and SHAP explanations
 - [x] **Phase 3:** RAG over table schemas and more SQL safety rules
 - [ ] **Phase 4:** evaluation on the Spider benchmark, Docker, MLflow, CI and
-  deployment. Still open: the final Spider scores and putting it online
+  deployment. Still open: the final Spider scores
 
 The sample data is the [Chinook database](https://github.com/lerocha/chinook-database).
