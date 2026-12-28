@@ -88,6 +88,9 @@ def test_ask_returns_the_full_answer(client: TestClient, llm_says: SetReplies) -
         "attempts": 1,
         "notes": [],
         "forecast": None,
+        "tables_used": ["sales"],
+        "tables_read": ["sales"],
+        "table_count": 1,
     }
 
 
@@ -119,6 +122,32 @@ def test_ask_explains_failures(
     assert message in reply.json()["detail"]
     # The table must still be there, whatever happened.
     assert client.get("/eda/sales").json()["row_count"] == 3
+
+
+@pytest.mark.parametrize(
+    ("replies", "reason"),
+    [
+        (["DELETE FROM sales"], "Only SELECT"),
+        # Allowed as text, but stopped inside SQLite on every try.
+        (["SELECT * FROM sqlite_master"] * 3, "Table 'sqlite_master' may not be used"),
+    ],
+)
+def test_ask_says_when_a_query_was_blocked(
+    client: TestClient, llm_says: SetReplies, replies: list[str], reason: str
+) -> None:
+    llm_says(*replies)
+    reply = ask(client)
+    assert reply.status_code == 400
+    assert reply.json()["blocked"] is True
+    assert "nothing was changed" in reply.json()["detail"]
+    assert reason in reply.json()["detail"]
+
+
+def test_a_normal_failure_is_not_called_blocked(
+    client: TestClient, llm_says: SetReplies
+) -> None:
+    llm_says(*["SELECT x FROM sales"] * 3)
+    assert "blocked" not in ask(client).json()
 
 
 def test_ask_when_the_llm_is_unavailable(client: TestClient) -> None:

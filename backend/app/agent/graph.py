@@ -40,6 +40,7 @@ class AgentState(TypedDict, total=False):
     sql: str
     attempts: int
     error: str | None  # why the last query failed, or None if it worked
+    blocked: bool  # True if it failed because it was not allowed
     result: db.QueryResult
     summary: str
     chart_type: nodes.ChartType
@@ -96,7 +97,7 @@ def build_graph(
                 nodes.check_not_mixed(sql, state["question"])
             return {"sql": sql, "error": None}
         except nodes.InvalidSQLError as error:
-            return {"error": str(error)}
+            return {"error": str(error), "blocked": False}
 
     def execute_sql(state: AgentState) -> AgentState:
         route = state["route"]
@@ -109,7 +110,8 @@ def build_graph(
                 found["series"] = predict.read_series(result, route.frequency)
             return found
         except (db.DatabaseError, BadRowsError) as error:
-            return {"error": str(error)}
+            blocked = isinstance(error, db.QueryBlockedError)
+            return {"error": str(error), "blocked": blocked}
         except TimeSeriesError as error:
             raise TimeSeriesError(_with_tables(error, state["sql"])) from error
 
@@ -253,6 +255,8 @@ def ask(
 ) -> AgentState:
     """Run the agent on one question and return everything it found."""
     state = build_graph(engine, llm, index).invoke({"question": question})
+    if state["error"] is not None and state["blocked"]:
+        raise db.QueryBlockedError(state["error"])
     if state["error"] is not None:
         raise QueryFailedError(
             f"No working query after {state['attempts']} tries. "
