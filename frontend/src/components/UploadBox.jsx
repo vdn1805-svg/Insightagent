@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { uploadCsv } from "../api.js";
+import { count } from "../format.js";
+import Icon from "./Icon.jsx";
 
 /** Choose or drop a CSV file and send it to the backend. */
 export default function UploadBox({ onUploaded, maxMegabytes }) {
@@ -15,7 +17,7 @@ export default function UploadBox({ onUploaded, maxMegabytes }) {
       const action = result.replaced ? "Replaced" : "Added";
       setStatus({
         kind: "done",
-        text: `${action} table ${result.table} (${result.row_count} rows).`,
+        text: `${action} ${result.table} with ${count(result.row_count, "row")}.`,
       });
       onUploaded(result.table);
     } catch (error) {
@@ -38,9 +40,10 @@ export default function UploadBox({ onUploaded, maxMegabytes }) {
           upload(event.dataTransfer.files[0]);
         }}
       >
+        <Icon name="upload" size={22} />
         <strong>Upload a CSV file</strong>
         <span className="muted small">
-          Click to choose, or drop it here (up to {maxMegabytes} MB)
+          Click to choose, or drop it here. Up to {maxMegabytes} MB.
         </span>
         <input
           type="file"

@@ -19,18 +19,8 @@ const ABOUT_MODELS = {
   Prophet: "a trend plus repeating seasons",
 };
 
-/** A forecast: the chart, how the models compared, and the reasons. */
-export default function ForecastResult({ rows, forecast }) {
-  return (
-    <>
-      <ForecastChart rows={rows} forecast={forecast} />
-      <ModelComparison scores={forecast.scores} />
-      {forecast.reasons.length > 0 && <Reasons reasons={forecast.reasons} />}
-    </>
-  );
-}
-
-function ForecastChart({ rows, forecast }) {
+/** The past and the forecast in one chart. */
+export function ForecastChart({ rows, forecast }) {
   const { frequency } = forecast;
   const points = prepareForecast(rows, forecast);
   const line = { type: "linear", strokeWidth: 2, isAnimationActive: false };
@@ -127,12 +117,15 @@ function ForecastTooltip({ active, payload, frequency }) {
   );
 }
 
-function ModelComparison({ scores }) {
+/** How well each model did, for people who want to know more. */
+export function ModelComparison({ scores }) {
   return (
-    <section>
-      <h3>How the models compared</h3>
+    <details>
+      <summary>How the forecasting models compared</summary>
       <p className="muted small">
-        Each model forecast past periods it had not seen. Lower is better.
+        Each model had to predict past periods it had not seen. The error says how far it
+        was off, so lower is better. The simple Baseline is used unless another model is
+        clearly better, because a tiny difference can be luck.
       </p>
       <table className="scores">
         <thead>
@@ -160,14 +153,15 @@ function ModelComparison({ scores }) {
           ))}
         </tbody>
       </table>
-    </section>
+    </details>
   );
 }
 
-function Reasons({ reasons }) {
+/** The main reasons that XGBoost found. */
+export function Reasons({ reasons }) {
   return (
     <section>
-      <h3>Why this forecast</h3>
+      <h3>What influenced this forecast</h3>
       <ul className="reasons">
         {reasons.map((reason) => (
           <li key={reason}>{reason}</li>

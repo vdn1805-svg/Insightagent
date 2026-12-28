@@ -1,59 +1,52 @@
 // All calls to the FastAPI backend.
 
-// In the Docker image, the backend serves this page too, so the address is empty.
-const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
-
-// Kept only until the browser tab is closed.
-const PASSWORD_KEY = "insightagent-password";
-
-export function savePassword(password) {
-  if (password) sessionStorage.setItem(PASSWORD_KEY, password);
-  else sessionStorage.removeItem(PASSWORD_KEY);
-}
-
-function passwordHeader() {
-  const password = sessionStorage.getItem(PASSWORD_KEY);
-  // Headers only allow simple characters, so others are sent as they are in a URL.
-  return password ? { "X-App-Password": encodeURIComponent(password) } : {};
-}
-
 /** Call the backend and return its JSON, or throw an Error with a clear message. */
-async function request(path, options = {}) {
+async function request(path, options) {
   let response;
   try {
-    const headers = { ...options.headers, ...passwordHeader() };
-    response = await fetch(API_URL + path, { ...options, headers });
+    response = await fetch(path, options);
   } catch {
     throw new Error("Cannot reach the backend. Check that it is running.");
   }
+  if (response.status === 204) return null;
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = data?.detail;
     // Our own errors are text. FastAPI's input errors are a list.
     const message = typeof detail === "string" ? detail : detail?.[0]?.msg;
-    const error = new Error(message ?? "Something went wrong on the server.");
-    error.status = response.status;
+    // During development, Vite answers with an empty error if the backend is off.
+    const fallback = "The backend does not answer. Check that it is running.";
+    const error = new Error(message ?? fallback);
     error.blocked = data?.blocked === true;
+    if (response.status === 401) window.dispatchEvent(new Event("login-needed"));
     throw error;
   }
   return data;
 }
 
+const sendJson = (path, body) =>
+  request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
 export const getInfo = () => request("/info");
+export const register = (form) => sendJson("/auth/register", form);
+export const logIn = (form) => sendJson("/auth/login", form);
+export const logOut = () => request("/auth/logout", { method: "POST" });
 
 export const getTables = () => request("/tables");
-
 export const getEda = (table) => request(`/eda/${encodeURIComponent(table)}`);
+
+export const getHistory = () => request("/history");
+export const getHistoryItem = (id) => request(`/history/${id}`);
+export const deleteHistoryItem = (id) => request(`/history/${id}`, { method: "DELETE" });
+
+export const askQuestion = (question) => sendJson("/ask", { question });
 
 export function uploadCsv(file) {
   const body = new FormData();
   body.append("file", file);
   return request("/upload", { method: "POST", body });
 }
-
-export const askQuestion = (question) =>
-  request("/ask", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
-  });

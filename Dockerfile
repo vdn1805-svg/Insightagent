@@ -1,7 +1,7 @@
 # One image with the web page and the backend.
 #
 #   docker build -t insightagent .
-#   docker run --rm -p 127.0.0.1:8080:8080 --env-file backend/.env insightagent
+#   docker run --rm -p 127.0.0.1:8080:8080 -v insightagent-data:/app/data --env-file backend/.env insightagent
 
 # --- 1. Build the web page. Node.js is not needed in the final image. ---
 FROM node:22-slim AS page
@@ -9,8 +9,7 @@ WORKDIR /page
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend ./
-# An empty address: the page asks the same server that it came from.
-RUN VITE_API_URL= npm run build
+RUN npm run build
 
 # --- 2. The backend, which also sends the page to the browser ---
 FROM python:3.11-slim
