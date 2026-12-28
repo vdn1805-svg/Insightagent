@@ -1,0 +1,9 @@
+# Everything for development: the app itself, its tests and the model tracking
+-r requirements.txt
+
+# Tests
+pytest==9.2.0
+httpx==0.29.0
+
+# Tracks how well the forecasting models do
+mlflow==3.19.0
