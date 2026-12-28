@@ -2,7 +2,7 @@ import { useState } from "react";
 import { uploadCsv } from "../api.js";
 
 /** Choose or drop a CSV file and send it to the backend. */
-export default function UploadBox({ onUploaded }) {
+export default function UploadBox({ onUploaded, maxMegabytes }) {
   const [status, setStatus] = useState(null); // { kind, text }
   const [dragging, setDragging] = useState(false);
   const busy = status?.kind === "busy";
@@ -39,7 +39,9 @@ export default function UploadBox({ onUploaded }) {
         }}
       >
         <strong>Upload a CSV file</strong>
-        <span className="muted small">Click to choose, or drop it here (up to 20 MB)</span>
+        <span className="muted small">
+          Click to choose, or drop it here (up to {maxMegabytes} MB)
+        </span>
         <input
           type="file"
           accept=".csv"

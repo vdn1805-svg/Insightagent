@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models import FakeListChatModel
 
-from app import db
+from app import db, main
 from app.agent.llm import LLMError
 from app.main import app, get_chat_model, get_database, get_table_index
 
@@ -204,18 +204,22 @@ def test_only_our_frontend_may_call_the_api(client: TestClient) -> None:
     assert "access-control-allow-origin" not in other.headers
 
 
-def test_an_upload_updates_the_index(client: TestClient, index: FakeIndex) -> None:
-    assert index.updates == 1  # from the upload in the client fixture
+def test_an_upload_updates_the_index(
+    client: TestClient, index: FakeIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert index.updates == 0  # one table needs no search
+    monkeypatch.setattr(main, "MANY_TABLES", 1)
     client.post("/upload", files={"file": ("costs.csv", CSV)})
-    assert index.updates == 2
+    assert index.updates == 1
     client.post("/upload", files={"file": ("costs.txt", CSV)})  # refused
-    assert index.updates == 2
+    assert index.updates == 1
 
 
 def test_a_broken_index_does_not_break_the_upload(
-    client: TestClient, index: FakeIndex
+    client: TestClient, index: FakeIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     index.broken = True
+    monkeypatch.setattr(main, "MANY_TABLES", 1)
     reply = client.post("/upload", files={"file": ("costs.csv", CSV)})
     assert reply.status_code == 200
     assert reply.json()["table"] == "costs"
