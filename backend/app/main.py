@@ -1,12 +1,20 @@
 """The web API: routes that the React frontend calls."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from langchain_core.language_models import BaseChatModel
@@ -16,11 +24,14 @@ from sqlalchemy import Engine
 from app import db
 from app.agent import graph, nodes, predict
 from app.agent.llm import LLMError, get_llm
+from app.agent.table_search import TableIndex, index_folder
 from app.config import get_settings
 from app.eda import TableSummary, summarize_table
 from app.ml.anomalies import AnomalyError
 from app.ml.timeseries import TimeSeriesError
 from app.upload import MAX_CSV_BYTES, UploadError, UploadResult, load_csv
+
+logger = logging.getLogger("uvicorn.error")  # shows up in the server window
 
 # The address of the React app during development.
 FRONTEND_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
@@ -28,7 +39,8 @@ FRONTEND_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 # Which HTTP status each of our errors becomes.
 ERROR_STATUS: dict[type[Exception], int] = {
     UploadError: 400,  # the file has a problem
-    nodes.UnsafeSQLError: 400,  # the query was blocked
+    nodes.UnsafeSQLError: 400,  # the query was not a SELECT
+    db.QueryBlockedError: 400,  # it used a table or function that is not allowed
     nodes.CannotAnswerError: 422,  # the data for this question does not exist
     graph.QueryFailedError: 422,  # no working query after all tries
     TimeSeriesError: 422,  # not enough history, or no usable dates
@@ -36,6 +48,13 @@ ERROR_STATUS: dict[type[Exception], int] = {
     db.DatabaseError: 500,
     LLMError: 503,  # the LLM is not available
 }
+
+
+BLOCKED = (nodes.UnsafeSQLError, db.QueryBlockedError)
+BLOCKED_MESSAGE = (
+    "InsightAgent can only read your own tables. This question led to a query that "
+    "is not allowed, so nothing was changed. Reason: {reason}"
+)
 
 
 @asynccontextmanager
@@ -56,7 +75,11 @@ app.add_middleware(
 
 async def _send_error(request: Request, error: Exception) -> JSONResponse:
     """Turn one of our errors into a clear JSON reply."""
-    return JSONResponse({"detail": str(error)}, status_code=ERROR_STATUS[type(error)])
+    content: dict[str, Any] = {"detail": str(error)}
+    if isinstance(error, BLOCKED):
+        detail = BLOCKED_MESSAGE.format(reason=error)
+        content = {"detail": detail, "blocked": True}
+    return JSONResponse(content, status_code=ERROR_STATUS[type(error)])
 
 
 for error_class in ERROR_STATUS:
@@ -87,8 +110,20 @@ def get_chat_model() -> BaseChatModel:
     return get_llm(get_settings())
 
 
+@lru_cache
+def _open_index(folder: Path) -> TableIndex:
+    """Open each index once, because loading the search model takes a moment."""
+    return TableIndex(folder)
+
+
+def get_table_index(path: Annotated[Path, Depends(get_database)]) -> TableIndex:
+    """Return the search index of the working database."""
+    return _open_index(index_folder(path))
+
+
 DatabaseDep = Annotated[Path, Depends(get_database)]
 EngineDep = Annotated[Engine, Depends(get_engine)]
+IndexDep = Annotated[TableIndex, Depends(get_table_index)]
 LLMDep = Annotated[BaseChatModel, Depends(get_chat_model)]
 
 
@@ -115,6 +150,9 @@ class AskResponse(BaseModel):
     attempts: int
     notes: list[str]  # what the ML code changed or left out
     forecast: predict.ForecastDetails | None  # only for forecasts
+    tables_used: list[str]  # the tables in the final query
+    tables_read: list[str]  # the tables the LLM could choose from
+    table_count: int  # how many tables the database has
 
 
 class TableColumns(BaseModel):
@@ -129,13 +167,30 @@ class TableColumns(BaseModel):
 
 
 @app.post("/upload")
-def upload_csv(file: UploadFile, database: DatabaseDep) -> UploadResult:
+def upload_csv(
+    file: UploadFile,
+    database: DatabaseDep,
+    engine: EngineDep,
+    index: IndexDep,
+    background: BackgroundTasks,
+) -> UploadResult:
     """Load a CSV file into a table."""
     # Read one byte past the limit: enough to notice that a file is too big.
     content = file.file.read(MAX_CSV_BYTES + 1)
-    return load_csv(
+    result = load_csv(
         database, file.filename or "", content, protected=db.CHINOOK_TABLES
     )
+    # This runs after the reply is sent, so the user does not wait for it.
+    background.add_task(_update_index, index, engine)
+    return result
+
+
+def _update_index(index: TableIndex, engine: Engine) -> None:
+    """Update the search index. A problem here must not break the upload."""
+    try:
+        index.update(db.get_schema(engine))
+    except Exception:  # for example, the search model could not be downloaded
+        logger.exception("The table index could not be updated.")
 
 
 @app.get("/tables")
@@ -156,9 +211,11 @@ def get_eda(table: str, engine: EngineDep) -> TableSummary:
 
 
 @app.post("/ask")
-def ask_question(request: AskRequest, engine: EngineDep, llm: LLMDep) -> AskResponse:
+def ask_question(
+    request: AskRequest, engine: EngineDep, llm: LLMDep, index: IndexDep
+) -> AskResponse:
     """Answer a question with SQL, rows, a summary and a chart type."""
-    state = graph.ask(request.question, engine, llm)
+    state = graph.ask(request.question, engine, llm, index)
     return AskResponse(
         path=state["route"].path,
         sql=state["sql"],
@@ -169,4 +226,7 @@ def ask_question(request: AskRequest, engine: EngineDep, llm: LLMDep) -> AskResp
         attempts=state["attempts"],
         notes=state["notes"],
         forecast=state.get("details"),
+        tables_used=nodes.tables_used(state["sql"]),
+        tables_read=sorted(table.name for table in state["schema"]),
+        table_count=len(state["tables"]),
     )

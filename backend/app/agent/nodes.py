@@ -11,6 +11,7 @@ from sqlglot import exp
 from sqlglot.errors import ParseError, SqlglotError
 
 from app.agent.llm import LLMError, ask_llm
+from app.agent.privacy import Masker
 from app.agent.prompts import (
     CANNOT_ANSWER,
     CHOOSE_PATH,
@@ -81,9 +82,10 @@ def generate_sql(
     schema: list[TableInfo],
     llm: BaseChatModel,
     path: AnalysisPath = "sql",
+    total: int | None = None,
 ) -> str:
     """Ask the LLM to write a SQL query that answers the question."""
-    return _ask_for_sql(_question_messages(question, schema, path), llm)
+    return _ask_for_sql(_question_messages(question, schema, path, total), llm)
 
 
 def fix_sql(
@@ -93,23 +95,27 @@ def fix_sql(
     error: str,
     llm: BaseChatModel,
     path: AnalysisPath = "sql",
+    total: int | None = None,
 ) -> str:
     """Show the LLM its failed query and the error, and ask for a corrected one."""
     messages = [
-        *_question_messages(question, schema, path),
+        *_question_messages(question, schema, path, total),
         AIMessage(sql),
-        HumanMessage(FIX_SQL.format(error=error)),
+        # An error can quote a value from the table.
+        HumanMessage(FIX_SQL.format(error=Masker().hide_in_text(error))),
     ]
     return _ask_for_sql(messages, llm)
 
 
 def _question_messages(
-    question: str, schema: list[TableInfo], path: AnalysisPath
+    question: str, schema: list[TableInfo], path: AnalysisPath, total: int | None
 ) -> list[BaseMessage]:
     """Build the messages that ask for a query."""
     return [
         SystemMessage(GENERATE_SQL + FETCH_RULES[path]),
-        HumanMessage(f"Schema:\n{format_schema(schema)}\n\nQuestion: {question}"),
+        HumanMessage(
+            f"Schema:\n{format_schema(schema, total)}\n\nQuestion: {question}"
+        ),
     ]
 
 
@@ -197,7 +203,9 @@ def write_answer(
     if not result.rows:
         return Answer(summary="No matching data was found.", chart_type="table")
 
-    prompt = f"Question: {question}\n\nSQL:\n{sql}\n\n{format_result(result)}"
+    masker = Masker()
+    rows = format_result(result, masker, _source_columns(sql))
+    prompt = f"Question: {question}\n\nSQL:\n{sql}\n\n{rows}"
     try:
         reply = ask_llm(llm, [SystemMessage(WRITE_ANSWER), HumanMessage(prompt)])
         answer = Answer.model_validate_json(_remove_markdown(reply))
@@ -207,11 +215,21 @@ def write_answer(
         summary = f"The query returned {count} row{'s' if count != 1 else ''}."
         return Answer(summary=summary, chart_type="table")
 
+    answer.summary = masker.restore(answer.summary)
     if not _can_chart(result):
         answer.chart_type = "table"
     elif _is_over_time(result):
         answer.chart_type = "line"  # LLMs often choose bar here
     return answer
+
+
+def _source_columns(sql: str) -> dict[str, list[str]]:
+    """Return the original columns behind each renamed column of a query."""
+    query = sqlglot.parse_one(sql, read="sqlite")
+    return {
+        alias.alias: [column.name for column in alias.find_all(exp.Column)]
+        for alias in query.find_all(exp.Alias)
+    }
 
 
 def _can_chart(result: QueryResult) -> bool:
