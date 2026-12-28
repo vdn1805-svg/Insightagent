@@ -15,7 +15,9 @@ async function request(path, options) {
     const detail = data?.detail;
     // Our own errors are text. FastAPI's input errors are a list.
     const message = typeof detail === "string" ? detail : detail?.[0]?.msg;
-    throw new Error(message ?? "Something went wrong on the server.");
+    const error = new Error(message ?? "Something went wrong on the server.");
+    error.blocked = data?.blocked === true;
+    throw error;
   }
   return data;
 }

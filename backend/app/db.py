@@ -7,11 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, inspect
+from sqlalchemy import CursorResult, Engine, create_engine, inspect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import QueuePool
 
 from app.config import BACKEND_DIR
+from app.guard import QueryGuard, set_size_limits
 
 DATA_DIR = BACKEND_DIR / "data"
 CHINOOK_PATH = DATA_DIR / "chinook.sqlite"  # original, never changed
@@ -25,12 +26,17 @@ CHINOOK_TABLES = frozenset({
 
 SAMPLE_ROWS = 3
 MAX_ROWS = 500
+MAX_RESULT_BYTES = 50_000_000  # all text in one result
 
 Row = dict[str, Any]
 
 
 class DatabaseError(Exception):
     """A database problem with a message that is safe to show or send to the LLM."""
+
+
+class QueryBlockedError(DatabaseError):
+    """The query used a table or function that is not allowed."""
 
 
 @dataclass
@@ -71,7 +77,9 @@ def get_readonly_engine(path: Path) -> Engine:
     uri = f"{path.resolve().as_uri()}?mode=ro"
 
     def connect() -> sqlite3.Connection:
-        return sqlite3.connect(uri, uri=True, check_same_thread=False)
+        connection = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        set_size_limits(connection)
+        return connection
 
     return create_engine("sqlite://", creator=connect, poolclass=QueuePool)
 
@@ -108,8 +116,12 @@ def get_schema(engine: Engine) -> list[TableInfo]:
 
 def run_query(engine: Engine, sql: str, max_rows: int = MAX_ROWS) -> QueryResult:
     """Run a query and return at most max_rows rows."""
+    guard = QueryGuard()
     try:
-        with engine.connect() as connection:
+        with (
+            engine.connect() as connection,
+            guard.watch(connection.connection.driver_connection),
+        ):
             # exec_driver_sql sends the SQL as it is. text() would treat the
             # ":M" in a value like '%H:%M' as a missing parameter.
             result = connection.exec_driver_sql(sql)
@@ -117,15 +129,33 @@ def run_query(engine: Engine, sql: str, max_rows: int = MAX_ROWS) -> QueryResult
                 raise DatabaseError("The query did not return any rows or columns.")
             columns = unique_names(list(result.keys()))
             # Ask for one extra row to find out if there are more.
-            records = result.fetchmany(max_rows + 1)
+            records = _fetch(result, max_rows + 1)
     except SQLAlchemyError as error:
-        # Keep only SQLite's own short message, such as "no such column: x".
-        raise DatabaseError(str(getattr(error, "orig", None) or error)) from error
+        # Otherwise keep SQLite's own short message, such as "no such column: x".
+        if guard.reason and not guard.timed_out:
+            raise QueryBlockedError(guard.reason) from error
+        message = guard.reason or str(getattr(error, "orig", None) or error)
+        raise DatabaseError(message) from error
 
     rows = [
         dict(zip(columns, map(_json_safe, record))) for record in records[:max_rows]
     ]
     return QueryResult(columns, rows, truncated=len(records) > max_rows)
+
+
+def _fetch(result: CursorResult, count: int) -> list[Any]:
+    """Read up to count rows, but stop if they need too much memory."""
+    records, size = [], 0
+    for record in result:
+        size += sum(len(v) for v in record if isinstance(v, (str, bytes)))
+        if size > MAX_RESULT_BYTES:
+            raise DatabaseError(
+                "The result is too large. Select fewer or shorter columns."
+            )
+        records.append(record)
+        if len(records) == count:
+            break
+    return records
 
 
 def _json_safe(value: Any) -> Any:
