@@ -47,6 +47,7 @@ class QueryGuard:
 
     def __init__(self) -> None:
         self.reason: str | None = None
+        self.timed_out = False
         self._tables: set[str] = set()
         self._deadline = 0.0
 
@@ -94,6 +95,7 @@ class QueryGuard:
         """SQLite calls this regularly and stops the query when it returns True."""
         if time.monotonic() <= self._deadline:
             return False
+        self.timed_out = True
         self.reason = (
             f"The query was stopped because it took over {MAX_SECONDS:g} seconds. "
             "Use a simpler query, and check that every JOIN has a condition."

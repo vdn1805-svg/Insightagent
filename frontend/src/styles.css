@@ -350,6 +350,36 @@ pre {
   font-size: 0.8125rem;
 }
 
+.answer details .small,
+.tables-used {
+  margin-top: 8px;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+/* The tables that the search chose */
+.table-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.table-chips li {
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-secondary);
+}
+
+.table-chips .used {
+  border-color: var(--accent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
 /* Charts */
 figcaption {
   margin-bottom: 8px;

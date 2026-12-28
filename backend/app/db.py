@@ -35,6 +35,10 @@ class DatabaseError(Exception):
     """A database problem with a message that is safe to show or send to the LLM."""
 
 
+class QueryBlockedError(DatabaseError):
+    """The query used a table or function that is not allowed."""
+
+
 @dataclass
 class TableInfo:
     """What the LLM needs to know about one table."""
@@ -128,6 +132,8 @@ def run_query(engine: Engine, sql: str, max_rows: int = MAX_ROWS) -> QueryResult
             records = _fetch(result, max_rows + 1)
     except SQLAlchemyError as error:
         # Otherwise keep SQLite's own short message, such as "no such column: x".
+        if guard.reason and not guard.timed_out:
+            raise QueryBlockedError(guard.reason) from error
         message = guard.reason or str(getattr(error, "orig", None) or error)
         raise DatabaseError(message) from error
 

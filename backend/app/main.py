@@ -39,7 +39,8 @@ FRONTEND_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 # Which HTTP status each of our errors becomes.
 ERROR_STATUS: dict[type[Exception], int] = {
     UploadError: 400,  # the file has a problem
-    nodes.UnsafeSQLError: 400,  # the query was blocked
+    nodes.UnsafeSQLError: 400,  # the query was not a SELECT
+    db.QueryBlockedError: 400,  # it used a table or function that is not allowed
     nodes.CannotAnswerError: 422,  # the data for this question does not exist
     graph.QueryFailedError: 422,  # no working query after all tries
     TimeSeriesError: 422,  # not enough history, or no usable dates
@@ -47,6 +48,13 @@ ERROR_STATUS: dict[type[Exception], int] = {
     db.DatabaseError: 500,
     LLMError: 503,  # the LLM is not available
 }
+
+
+BLOCKED = (nodes.UnsafeSQLError, db.QueryBlockedError)
+BLOCKED_MESSAGE = (
+    "InsightAgent can only read your own tables. This question led to a query that "
+    "is not allowed, so nothing was changed. Reason: {reason}"
+)
 
 
 @asynccontextmanager
@@ -67,7 +75,11 @@ app.add_middleware(
 
 async def _send_error(request: Request, error: Exception) -> JSONResponse:
     """Turn one of our errors into a clear JSON reply."""
-    return JSONResponse({"detail": str(error)}, status_code=ERROR_STATUS[type(error)])
+    content: dict[str, Any] = {"detail": str(error)}
+    if isinstance(error, BLOCKED):
+        detail = BLOCKED_MESSAGE.format(reason=error)
+        content = {"detail": detail, "blocked": True}
+    return JSONResponse(content, status_code=ERROR_STATUS[type(error)])
 
 
 for error_class in ERROR_STATUS:
@@ -138,6 +150,9 @@ class AskResponse(BaseModel):
     attempts: int
     notes: list[str]  # what the ML code changed or left out
     forecast: predict.ForecastDetails | None  # only for forecasts
+    tables_used: list[str]  # the tables in the final query
+    tables_read: list[str]  # the tables the LLM could choose from
+    table_count: int  # how many tables the database has
 
 
 class TableColumns(BaseModel):
@@ -211,4 +226,7 @@ def ask_question(
         attempts=state["attempts"],
         notes=state["notes"],
         forecast=state.get("details"),
+        tables_used=nodes.tables_used(state["sql"]),
+        tables_read=sorted(table.name for table in state["schema"]),
+        table_count=len(state["tables"]),
     )
