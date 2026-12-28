@@ -23,6 +23,20 @@ LAGS: dict[Frequency, list[int]] = {
 # How many recent periods to average.
 RECENT: dict[Frequency, int] = {"day": 28, "week": 8, "month": 3}
 
+# Small, slow-learning trees: with little data, big ones memorize the noise.
+# "exact" splits halfway between two values. The faster default splits on a
+# known value, so a Saturday a tiny bit below normal looked like a weekday.
+SETTINGS = {
+    "tree_method": "exact",
+    "n_estimators": 200,
+    "learning_rate": 0.05,
+    "max_depth": 3,
+    "min_child_weight": 3,
+    "subsample": 0.8,
+    "random_state": 0,
+    "n_jobs": 1,  # the data is small, so extra threads only slow it down
+}
+
 
 @dataclass
 class TrainedModel:
@@ -54,19 +68,7 @@ def train(series: TimeSeries) -> TrainedModel:
         for position, date in enumerate(series.values.index)
     ]
     features = pd.DataFrame(rows, index=series.values.index, dtype=float)
-    # Small, slow-learning trees: with little data, big ones memorize the noise.
-    # "exact" splits halfway between two values. The faster default splits on a
-    # known value, so a Saturday a tiny bit below normal looked like a weekday.
-    trees = XGBRegressor(
-        tree_method="exact",
-        n_estimators=200,
-        learning_rate=0.05,
-        max_depth=3,
-        min_child_weight=3,
-        subsample=0.8,
-        random_state=0,
-        n_jobs=1,  # the data is small, so extra threads only slow it down
-    )
+    trees = XGBRegressor(**SETTINGS)
     trees.fit(features, leftovers)
     return TrainedModel(series, trend, trees, features)
 

@@ -1,0 +1,11 @@
+# Only these folders go into the image. This also keeps .env and your data out.
+*
+!backend/app
+!backend/samples
+!backend/requirements.txt
+!frontend/src
+!frontend/index.html
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/vite.config.js
+**/__pycache__

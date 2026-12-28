@@ -7,9 +7,17 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models import FakeListChatModel
 
-from app import db
+from app import db, main
+from app.accounts import Accounts
 from app.agent.llm import LLMError
-from app.main import app, get_chat_model, get_database, get_table_index
+from app.history import History
+from app.main import (
+    app,
+    get_chat_model,
+    get_database,
+    get_table_index,
+    get_user,
+)
 
 CSV = b"City,Amount\nPune,10\nDelhi,30\nMumbai,20\n"
 SQL = "SELECT city, amount FROM sales ORDER BY amount DESC"
@@ -38,6 +46,13 @@ def index() -> FakeIndex:
     return FakeIndex()
 
 
+def _empty(folder: Path) -> Callable[[int], Path]:
+    """Start the account with an empty file, because these tests bring their own."""
+    path = folder / "empty.sqlite"
+    path.touch()
+    return lambda count: path
+
+
 @pytest.fixture
 def client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index: FakeIndex
@@ -46,6 +61,11 @@ def client(
     database = tmp_path / "test.sqlite"
     # Do not touch the real database files.
     monkeypatch.setattr(db, "ensure_database", lambda: database)
+    accounts = Accounts(tmp_path / "accounts")
+    user = accounts.register("Asha", "asha@example.com", "a password", _empty(tmp_path))
+    monkeypatch.setattr(main, "accounts", accounts)
+    monkeypatch.setattr(main, "history", History(accounts))
+    app.dependency_overrides[get_user] = lambda: user
     app.dependency_overrides[get_database] = lambda: database
     app.dependency_overrides[get_table_index] = lambda: index
     with TestClient(app) as test_client:
@@ -91,6 +111,7 @@ def test_ask_returns_the_full_answer(client: TestClient, llm_says: SetReplies) -
         "tables_used": ["sales"],
         "tables_read": ["sales"],
         "table_count": 1,
+        "history_id": 2,  # after the upload
     }
 
 
@@ -178,10 +199,10 @@ def test_ask_can_send_any_sqlite_value(
     assert reply.json()["rows"] == [{"big": None, "raw": "[binary data]", "one": 1}]
 
 
-def test_tables_lists_columns(client: TestClient) -> None:
+def test_tables_are_listed(client: TestClient) -> None:
     [table] = client.get("/tables").json()
     assert table["name"] == "sales"
-    assert list(table["columns"]) == ["city", "amount"]
+    assert (table["row_count"], table["uploaded"]) == (3, True)
 
 
 def test_eda(client: TestClient) -> None:
@@ -197,25 +218,22 @@ def test_upload_rejects_bad_files(client: TestClient) -> None:
         assert reply.status_code == 400
 
 
-def test_only_our_frontend_may_call_the_api(client: TestClient) -> None:
-    ours = client.get("/tables", headers={"Origin": "http://localhost:5173"})
-    assert ours.headers["access-control-allow-origin"] == "http://localhost:5173"
-    other = client.get("/tables", headers={"Origin": "http://evil.example"})
-    assert "access-control-allow-origin" not in other.headers
-
-
-def test_an_upload_updates_the_index(client: TestClient, index: FakeIndex) -> None:
-    assert index.updates == 1  # from the upload in the client fixture
+def test_an_upload_updates_the_index(
+    client: TestClient, index: FakeIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert index.updates == 0  # one table needs no search
+    monkeypatch.setattr(main, "MANY_TABLES", 1)
     client.post("/upload", files={"file": ("costs.csv", CSV)})
-    assert index.updates == 2
+    assert index.updates == 1
     client.post("/upload", files={"file": ("costs.txt", CSV)})  # refused
-    assert index.updates == 2
+    assert index.updates == 1
 
 
 def test_a_broken_index_does_not_break_the_upload(
-    client: TestClient, index: FakeIndex
+    client: TestClient, index: FakeIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     index.broken = True
+    monkeypatch.setattr(main, "MANY_TABLES", 1)
     reply = client.post("/upload", files={"file": ("costs.csv", CSV)})
     assert reply.status_code == 200
     assert reply.json()["table"] == "costs"

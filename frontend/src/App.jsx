@@ -1,55 +1,52 @@
 import { useCallback, useEffect, useState } from "react";
-import { getTables } from "./api.js";
-import Chat from "./components/Chat.jsx";
-import TableList from "./components/TableList.jsx";
-import UploadBox from "./components/UploadBox.jsx";
+import { getInfo, logOut } from "./api.js";
+import AuthPage from "./components/AuthPage.jsx";
+import Workspace from "./components/Workspace.jsx";
 
+/** Shows the login page, or the app if someone is logged in. */
 export default function App() {
-  const [tables, setTables] = useState([]);
-  const [openTable, setOpenTable] = useState(null);
-  const [uploads, setUploads] = useState(0);
+  const [info, setInfo] = useState(null);
+  const [user, setUser] = useState(null);
   const [error, setError] = useState(null);
 
-  const loadTables = useCallback(async () => {
-    try {
-      setTables(await getTables());
-      setError(null);
-    } catch (problem) {
-      setError(problem.message);
-    }
+  const load = useCallback(() => {
+    setError(null);
+    getInfo().then(
+      (data) => {
+        setInfo(data);
+        setUser(data.user);
+      },
+      (problem) => setError(problem.message),
+    );
   }, []);
 
+  useEffect(load, [load]);
+
+  // A login ends after 30 days. Then any request can be the first to notice it.
   useEffect(() => {
-    loadTables();
-  }, [loadTables]);
+    const showLogin = () => setUser(null);
+    window.addEventListener("login-needed", showLogin);
+    return () => window.removeEventListener("login-needed", showLogin);
+  }, []);
 
-  async function handleUploaded(table) {
-    await loadTables();
-    setOpenTable(table);
-    setUploads((count) => count + 1);
+  if (error) {
+    return (
+      <main className="start-error" role="alert">
+        <p className="error">{error}</p>
+        <button className="primary" onClick={load}>
+          Try again
+        </button>
+      </main>
+    );
   }
-
+  if (!info) return null;
+  if (!user) return <AuthPage info={info} onLoggedIn={setUser} />;
   return (
-    <div className="layout">
-      <aside>
-        <h1>InsightAgent</h1>
-        <UploadBox onUploaded={handleUploaded} />
-        {error ? (
-          <div className="error small" role="alert">
-            <p>{error}</p>
-            <button onClick={loadTables}>Try again</button>
-          </div>
-        ) : (
-          // A new key after each upload makes the open summary load again.
-          <TableList
-            key={uploads}
-            tables={tables}
-            openTable={openTable}
-            onToggle={setOpenTable}
-          />
-        )}
-      </aside>
-      <Chat />
-    </div>
+    <Workspace
+      key={user.id} // another person never sees what the last one had open
+      info={info}
+      user={user}
+      onLogOut={() => logOut().then(() => setUser(null), (e) => setError(e.message))}
+    />
   );
 }

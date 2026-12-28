@@ -6,7 +6,7 @@ export const MAX_BARS = 15;
 const MAX_SLICES = 6;
 
 /**
- * Return { type, valueColumn, labelColumns, points, total }, or null if the
+ * Return { type, valueColumn, labelColumns, points, all }, or null if the
  * rows cannot be drawn honestly. The table is always shown as well.
  */
 export function prepareChart(rows, chartType) {
@@ -49,7 +49,7 @@ export function prepareChart(rows, chartType) {
     valueColumn,
     labelColumns,
     points: type === "bar" ? points.slice(0, MAX_BARS) : points,
-    total: points.length,
+    all: points,
   };
 }
 

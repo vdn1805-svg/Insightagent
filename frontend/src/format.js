@@ -45,4 +45,18 @@ export function isNumberColumn(rows, column) {
   return values.length > 0 && values.every((value) => typeof value === "number");
 }
 
+/** 1 becomes "1 row", and 1200 becomes "1,200 rows". */
+export const count = (number, word) =>
+  `${number.toLocaleString("en-US")} ${word}${number === 1 ? "" : "s"}`;
+
+/** "Today", "Yesterday" or "27 Dec 2026", in the time zone of the user. */
+export function formatDay(time) {
+  const day = new Date(time);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (day.toDateString() === new Date().toDateString()) return "Today";
+  if (day.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return `${day.getDate()} ${MONTHS[day.getMonth()]} ${day.getFullYear()}`;
+}
+
 export { isId, isYear };

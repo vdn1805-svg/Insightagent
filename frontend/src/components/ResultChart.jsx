@@ -31,10 +31,10 @@ export default function ResultChart({ rows, chartType }) {
     <figure className="chart">
       <figcaption>
         {value} by {label}
-        {chart.points.length < chart.total && (
+        {chart.points.length < chart.all.length && (
           <span className="muted">
             {" "}
-            (first {chart.points.length} of {chart.total})
+            (first {chart.points.length} of {chart.all.length})
           </span>
         )}
       </figcaption>
