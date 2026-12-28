@@ -11,7 +11,7 @@ import logging
 import re
 import sys
 from collections.abc import Callable
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 from threading import Lock
 
@@ -33,13 +33,19 @@ MANY_TABLES = 20  # with fewer tables than this, the LLM simply gets all of them
 LINK_STEPS = 2  # returns -> order lines -> products
 
 
+@lru_cache
+def _local_model() -> Embed:
+    """Load the search model only once, because it needs a lot of memory."""
+    return ONNXMiniLM_L6_V2()
+
+
 class TableIndex:
     """A searchable list of all tables in one database."""
 
     def __init__(self, folder: Path, embed: Embed | None = None) -> None:
         self._folder = folder
         # The model is downloaded once, the first time it is used (about 80 MB).
-        self._embed = embed or ONNXMiniLM_L6_V2()
+        self._embed = embed or _local_model()
         self._lock = Lock()  # two uploads at once must not update it together
 
     @cached_property
