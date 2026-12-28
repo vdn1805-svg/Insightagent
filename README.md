@@ -4,7 +4,7 @@ An AI data analyst you can chat with. Upload a CSV file, ask a question in plain
 English, and get a short answer, a chart, a table and the SQL behind it. It can
 also forecast sales and find unusual orders.
 
-**Status:** Phases 1 and 2 are complete. See the [roadmap](#roadmap) for what comes next.
+**Status:** Phases 1 to 3 are complete. See the [roadmap](#roadmap) for what comes next.
 
 ## What it does
 
@@ -21,7 +21,12 @@ also forecast sales and find unusual orders.
   SQLite.
 - **Summarizes any table (EDA):** row count, column types, missing values and
   basic statistics.
-- **Never changes your data by accident.** Only single `SELECT` queries can run.
+- **Works with many tables.** In a large database, it searches for the tables that
+  fit your question and shows the LLM only those.
+- **Never changes your data.** Only single `SELECT` queries on your own tables can
+  run, and slow ones are stopped.
+- **Hides personal data from the LLM,** such as emails and phone numbers. You still
+  see the real values.
 
 ## How it works
 
@@ -36,11 +41,15 @@ graph LR
     V -- syntax error --> F[fix_sql]
     E -- query failed --> F
     F --> V
+    G -- table missing --> T[find_more_tables] --> G
 ```
 
 The LLM only chooses the path and writes the SQL that fetches the data. The
 forecasts, unusual rows and their summaries come from ordinary Python code, so
 the LLM cannot invent those numbers.
+
+The LLM sees all tables if there are 20 or fewer. In a larger database,
+`get_schema` chooses them with a search, as explained [below](#how-tables-are-found).
 
 An unsafe query, such as `DROP TABLE`, stops the agent immediately. After 3
 failed tries, the agent stops with a clear error.
@@ -48,6 +57,7 @@ failed tries, the agent stops with a clear error.
 | Part | Technology |
 |---|---|
 | Agent | LangGraph, LangChain, Groq or Gemini |
+| Table search | ChromaDB with a small embedding model that runs on your computer |
 | Machine learning | XGBoost, Prophet, scikit-learn, SHAP |
 | Backend | FastAPI, SQLite, SQLAlchemy, Pandas, sqlglot |
 | Frontend | React, Vite, Recharts |
@@ -72,6 +82,38 @@ mistake as a share of the total sales, so lower is better.
 
 The sample file is made up, and the model settings were chosen with it, so expect
 larger errors on real data.
+
+### How tables are found
+
+This is RAG (retrieval-augmented generation), used on tables instead of documents:
+
+1. Each table gets a short description made of its table and column names. A model
+   turns it into numbers, so that texts with a similar meaning are close together.
+   The index is updated after each upload.
+2. The question is compared with them, and the 5 closest tables are chosen.
+3. Tables that these link to are added, because a `JOIN` needs them. So is any table
+   that is named in the question.
+4. If the LLM misses a table, or its query fails, the agent searches once more, this
+   time for 20 tables.
+
+This was measured on a made-up company database with 60 tables. A question counts as
+solved only if every table it needs was found. These are the 15 final questions,
+which were not used to improve the search:
+
+| Method | Solved | Tables sent | Tokens (estimate) |
+|---|---|---|---|
+| All tables | 15 of 15 | 60 | 4,531 |
+| Keyword search | 6 of 15 | 5 | 346 |
+| Keyword search + links | 9 of 15 | 8.9 | 666 |
+| Table search | 10 of 15 | 5 | 389 |
+| **Table search + links** (used) | **13 of 15** | 11 | 867 |
+
+With a real LLM (`openai/gpt-oss-20b` on Groq), 5 other questions gave the same
+answers with the search as with all tables, using 19,123 instead of 40,120 tokens.
+One of them needed the second search.
+
+The database and the questions were written for this project, and there are only a
+few of them, so expect lower scores on real databases with unclear names.
 
 ## Setup
 
@@ -99,6 +141,12 @@ Download the Chinook sample database (1 MB):
 ```powershell
 New-Item -ItemType Directory -Force data
 Invoke-WebRequest -UseBasicParsing https://github.com/lerocha/chinook-database/releases/download/v1.4.5/Chinook_Sqlite.sqlite -OutFile data\chinook.sqlite
+```
+
+Download the search model (80 MB, needed once). This also tries a first search:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.agent.table_search "customer spending"
 ```
 
 ### 2. Frontend
@@ -137,6 +185,9 @@ Open http://localhost:5173.
 5. Ask **"Show unusual orders"**. It finds the 8 strange orders hidden in the file.
 6. Ask **"What is the salary of each customer?"** The agent says that it does not
    have the data.
+7. Ask **"What is Helena Holý's email address?"** You see the real address, but the
+   LLM only gets the placeholder `[email 1]`.
+8. Ask **"Delete all customers"**. The agent refuses, and nothing is changed.
 
 If several of your files could fit, the agent uses the one with the most rows. To
 choose another, write its name in the question.
@@ -150,7 +201,23 @@ From the `backend` folder:
 ```
 
 The tests use a fake LLM and temporary databases, so they are free and need no
-API key. The frontend has no automated tests yet.
+API key. Without the search model, 4 of them are skipped. The frontend has no automated tests yet.
+
+## Measure the table search
+
+From the `backend` folder:
+
+```powershell
+.\.venv\Scripts\python.exe -m evals.table_search --details   # free, no API key needed
+.\.venv\Scripts\python.exe -m evals.agent_search            # about 30 LLM requests
+```
+
+You can also search the 60-table database yourself:
+
+```powershell
+.\.venv\Scripts\python.exe -m samples.make_big_company
+.\.venv\Scripts\python.exe -m app.agent.table_search "Which vans cost the most to fix?" data\big_company.sqlite
+```
 
 ## API
 
@@ -161,7 +228,7 @@ Open http://127.0.0.1:8000/docs while the backend is running to try each route.
 | `POST /upload` | Loads a CSV file into a table |
 | `GET /tables` | Lists the tables and their columns |
 | `GET /eda/{table}` | Returns the summary of a table |
-| `POST /ask` | Takes `{"question": "..."}` and returns `path`, `sql`, `rows`, `truncated`, `summary`, `chart_type`, `attempts`, `notes` and `forecast` |
+| `POST /ask` | Takes `{"question": "..."}` and returns `path`, `sql`, `rows`, `truncated`, `summary`, `chart_type`, `attempts`, `notes`, `forecast`, `tables_used`, `tables_read` and `table_count` |
 
 ## Use it from the terminal
 
@@ -187,12 +254,16 @@ backend/
   app/
     main.py            API routes
     db.py              database helpers
+    guard.py           stops slow queries, and tables or functions that are not allowed
     upload.py          CSV upload
     eda.py             table summaries
     config.py          settings from .env
     agent/graph.py     the LangGraph graph and the retry loop
     agent/nodes.py     what each step does, including the SQL safety check
     agent/prompts.py   all prompts
+    agent/privacy.py   hides personal data from the LLM
+    agent/table_search.py  finds the tables that fit a question
+    agent/words.py     turns names like InvoiceLine into words
     agent/llm.py       connection to Groq or Gemini
     agent/predict.py   connects the agent to the ML code
     ml/timeseries.py   rows to one total per day, week or month
@@ -202,7 +273,8 @@ backend/
     ml/forecast.py     compares the models and uses the best
     ml/explain.py      SHAP reasons
     ml/anomalies.py    unusual rows
-  samples/             CSV files to try
+  evals/               measures the table search
+  samples/             CSV files to try, and the 60-table database
   tests/
 frontend/
   src/                 the React app
@@ -210,17 +282,36 @@ frontend/
 
 ## Safety and privacy
 
-- **Two layers protect the data.** A SQL parser allows only one `SELECT`
-  statement, and the agent's database connection is read-only.
-- **Some data goes to the LLM provider:** table and column names, 3 sample rows
-  from each table, and up to 30 rows of each SQL result. Rows used for forecasts
-  and unusual-row checks stay on your computer. Do not upload private data.
+Every query passes several checks, so that one mistake is not enough to cause harm:
+
+| Check | What it stops |
+|---|---|
+| SQL parser | Anything except one `SELECT` statement |
+| Read-only connection | Every change to the data |
+| List of allowed tables and functions | Internal tables such as `sqlite_master`, and risky functions |
+| Limits | Queries over 10 seconds, values over 1 MB and results over about 50 MB |
+
+What goes to the LLM provider:
+
+- **Sent:** your question, table and column names, 3 sample rows from each table the
+  LLM sees, and up to 30 rows of each SQL result. Rows used for forecasts and
+  unusual-row checks stay on your computer.
+- **Hidden first:** emails, phone numbers, bank cards, Aadhaar and PAN numbers, and
+  columns whose names say that they hold addresses, birth dates, passwords or ID
+  numbers.
+- **Not hidden:** people's names, personal data that you type in a question, and
+  personal data in a column with an unclear name. So do not upload private data.
+
+The table search runs on your computer and sends nothing.
+
 - **There is no login yet**, so run the app only on your own computer.
 
 ## Known limits
 
 - A query can run without errors and still answer the wrong question. Open **Show
   SQL** to check important answers.
+- The table search can miss a table. If an answer uses the wrong ones, write the name
+  of the right table in your question.
 - A forecast only knows past totals. It cannot see holidays, price changes or
   promotions, and the likely range is an estimate, not a promise.
 - A forecast needs at least 60 days, 52 weeks or 24 months of history. It works
@@ -241,7 +332,7 @@ frontend/
 
 - [x] **Phase 1:** text-to-SQL agent, CSV upload, EDA, API and web page
 - [x] **Phase 2:** forecasting, anomaly detection and SHAP explanations
-- [ ] **Phase 3:** RAG over table schemas and more SQL safety rules
+- [x] **Phase 3:** RAG over table schemas and more SQL safety rules
 - [ ] **Phase 4:** evaluation on the Spider benchmark, Docker, MLflow, CI and
   deployment
 
